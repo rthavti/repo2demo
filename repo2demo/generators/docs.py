@@ -21,6 +21,7 @@ PAGES = [
     ("index", "Overview"),
     ("getting-started", "Getting Started"),
     ("architecture", "Architecture"),
+    ("walkthrough", "Implementation Walkthrough"),
     ("api-reference", "API Reference"),
     ("dependencies", "Dependencies"),
     ("project-stats", "Project Stats"),
@@ -75,11 +76,16 @@ def _esc(s: str) -> str:
     return s.replace("|", "\\|").replace("\n", " ")
 
 
-def build_markdown(project: Project, n: Narrative) -> dict[str, str]:
+def _img(images: dict[str, str], key: str, alt: str) -> list[str]:
+    return [f"![{alt}](images/{images[key]})", ""] if key in images else []
+
+
+def build_markdown(project: Project, n: Narrative, images: dict[str, str] | None = None) -> dict[str, str]:
     pages: dict[str, str] = {}
+    images = images or {}
 
     # ---------------------------------------------------------------- overview
-    o = [f"# {n.name}", "", f"> {n.tagline}", "", n.summary, ""]
+    o = [f"# {n.name}", "", *_img(images, "hero", n.name), f"> {n.tagline}", "", n.summary, ""]
     if n.problem and n.problem != n.summary:
         o += ["## Why it exists", "", n.problem, ""]
     if n.audience:
@@ -88,6 +94,11 @@ def build_markdown(project: Project, n: Narrative) -> dict[str, str]:
         o += ["## Key features", ""]
         o += [f"- **{f.title}**" + (f" — {f.description}" if f.description else "") for f in n.features]
         o.append("")
+        o += _img(images, "features", "Key features")
+    if n.tour:
+        o += ["## How it is implemented", "",
+              "The [Implementation Walkthrough](walkthrough.md) follows the code path through "
+              + ", ".join(f"`{t.symbol}`" for t in n.tour) + ".", ""]
     if n.tech_stack:
         o += ["## Tech stack", "", " · ".join(f"`{t}`" for t in n.tech_stack), ""]
     o += ["## At a glance", "", "| Metric | Value |", "|---|---|",
@@ -103,7 +114,7 @@ def build_markdown(project: Project, n: Narrative) -> dict[str, str]:
     pages["index"] = "\n".join(o)
 
     # --------------------------------------------------------- getting started
-    g = ["# Getting Started", ""]
+    g = ["# Getting Started", "", *_img(images, "quickstart", "Getting started")]
     if n.getting_started:
         for i, st in enumerate(n.getting_started, 1):
             g += [f"## {i}. {st.title}", ""]
@@ -124,7 +135,8 @@ def build_markdown(project: Project, n: Narrative) -> dict[str, str]:
     pages["getting-started"] = "\n".join(g)
 
     # ------------------------------------------------------------ architecture
-    a = ["# Architecture", "", n.summary, "", "## Component map", "", "```mermaid", components_mermaid(n), "```", ""]
+    a = ["# Architecture", "", n.summary, "", "## Component map", ""]
+    a += _img(images, "architecture", "Component map") or ["```mermaid", components_mermaid(n), "```", ""]
     for c in n.components:
         a += [f"### {c.name}", "", c.responsibility or "", ""]
         if c.lines:
@@ -136,13 +148,42 @@ def build_markdown(project: Project, n: Narrative) -> dict[str, str]:
         if c.depends_on:
             a += [f"Depends on: {', '.join(c.depends_on)}", ""]
     if n.data_flow:
-        a += ["## How it works", ""] + [f"{i}. {s}" for i, s in enumerate(n.data_flow, 1)] + [""]
-    if n.highlight:
+        a += ["## How it works", "", *_img(images, "flow", "How it works")]
+        a += [f"{i}. {s}" for i, s in enumerate(n.data_flow, 1)] + [""]
+    if "dependency-graph" in images:
+        a += ["## Module dependency graph", "", "How the most important files import each other.", "",
+              *_img(images, "dependency-graph", "Module dependency graph")]
+    if n.highlight and not n.tour:
         h = n.highlight
         link = source_link(project, h.file, h.start)
         a += ["## Code highlight", "", f"`{h.symbol}` in `{h.file}`" + (f" ([source]({link}))" if link else ""), "",
               h.explanation, "", _code(h.code, h.language), ""]
     pages["architecture"] = "\n".join(a)
+
+    # ------------------------------------------------------ implementation walkthrough
+    w = ["# Implementation Walkthrough", ""]
+    if n.tour:
+        w += ["This page follows the code path step by step, starting at an entry point and moving through the "
+              "code it calls. Each step shows the real source, what it does, and where it hands off next.", ""]
+        w += [" → ".join(f"**{i}. `{t.symbol}`**" for i, t in enumerate(n.tour, 1)), ""]
+        for i, t in enumerate(n.tour, 1):
+            link = source_link(project, t.file, t.start)
+            w += [f"## Step {i}: `{t.symbol}`", "", *_img(images, f"tour-{i}", f"Step {i}: {t.symbol}")]
+            w += [f"**File:** `{t.file}` (lines {t.start}–{t.end})" + (f" · [view source]({link})" if link else ""), ""]
+            if t.explanation:
+                w += [t.explanation, ""]
+            if t.context:
+                w += [f"*Module context:* {t.context}", ""]
+            w += [_code(t.code, t.language), ""]
+            if t.focus:
+                w += ["**Look closely at:** " + ", ".join(
+                    f"line {t.start + a - 1}" if a == b else f"lines {t.start + a - 1}–{t.start + b - 1}" for a, b in t.focus), ""]
+            if i < len(n.tour):
+                nxt = n.tour[i]
+                w += [("It then calls into" if nxt.linked else "Next stop:") + f" `{nxt.symbol}` in `{nxt.file}`.", ""]
+    else:
+        w += ["No functions with bodies were detected, so there is no step-by-step walkthrough for this codebase.", ""]
+    pages["walkthrough"] = "\n".join(w)
 
     # ----------------------------------------------------------- API reference
     r = ["# API Reference", "", "Public classes and functions in the most important source files, "
@@ -196,7 +237,7 @@ def build_markdown(project: Project, n: Narrative) -> dict[str, str]:
     pages["dependencies"] = "\n".join(d)
 
     # ------------------------------------------------------------------ stats
-    s = ["# Project Stats", "", "## Languages", "", "| Language | Lines of code | Share |", "|---|---:|---:|"]
+    s = ["# Project Stats", "", *_img(images, "stats", "By the numbers"), "## Languages", "", "| Language | Lines of code | Share |", "|---|---:|---:|"]
     total = sum(project.languages.values()) or 1
     s += [f"| {l} | {c:,} | {100 * c / total:.1f}% |" for l, c in project.languages.items()]
     s += ["", "## Largest areas", "", "| Directory | Lines of code |", "|---|---:|"]
@@ -224,10 +265,10 @@ SITE_TEMPLATE = """<!doctype html>
 <nav>{% for slug, t in pages %}<a href="{{ slug }}.html" class="{{ 'active' if slug == current else '' }}">{{ t }}</a>{% endfor %}</nav>
 <div class="foot">Generated by repo2demo</div></aside>
 <main><article>{{ body | safe }}</article></main>
-<script type="module">
+{% if has_mermaid %}<script type="module">
 import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
 mermaid.initialize({ startOnLoad: false, theme: "dark" }); mermaid.run();
-</script>
+</script>{% endif %}
 </body></html>"""
 
 SITE_CSS = """
@@ -245,6 +286,7 @@ code{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-siz
 pre{background:#0a0e1a;border:1px solid #ffffff14;padding:16px;border-radius:10px;overflow:auto}pre code{background:none;padding:0}
 table{border-collapse:collapse;width:100%%;margin:1em 0;font-size:.95em}th,td{border:1px solid #ffffff1a;padding:8px 10px;text-align:left;vertical-align:top}
 th{background:%(surface)s}.mermaid{background:%(surface)s;border-radius:12px;padding:16px;margin:1em 0;white-space:pre;font-family:ui-monospace,monospace;font-size:13px;overflow:auto}
+article img{max-width:100%%;border-radius:14px;border:1px solid #ffffff14;margin:.5em 0 1em;box-shadow:0 10px 40px #0006}
 @media(max-width:800px){body{display:block}aside{width:auto;height:auto;position:static}}
 """
 
@@ -267,17 +309,27 @@ def build_site(pages: dict[str, str], n: Narrative, out: Path) -> None:
             extension_configs={"codehilite": {"guess_lang": False, "css_class": "codehilite"}},
         )
         (out / f"{slug}.html").write_text(tpl.render(
-            title=titles.get(slug, slug), name=n.name, tagline=n.tagline, pages=PAGES, current=slug, body=body))
+            title=titles.get(slug, slug), name=n.name, tagline=n.tagline, pages=PAGES, current=slug, body=body,
+            has_mermaid='class="mermaid"' in body))
 
 
-def build_docs(project: Project, n: Narrative, out_dir: Path) -> dict[str, str]:
+def build_docs(project: Project, n: Narrative, out_dir: Path, images_dir: Path | None = None,
+               images: dict[str, str] | None = None) -> dict[str, str]:
     out_dir.mkdir(parents=True, exist_ok=True)
     md_dir = out_dir / "markdown"
     md_dir.mkdir(exist_ok=True)
-    pages = build_markdown(project, n)
+    images = images or {}
+    if images and images_dir:
+        for sub in (md_dir / "images", out_dir / "site" / "images"):
+            sub.mkdir(parents=True, exist_ok=True)
+            for name in images.values():
+                shutil.copy2(images_dir / name, sub / name)
+    (out_dir / "architecture.mmd").write_text(components_mermaid(n) + "\n")
+    pages = build_markdown(project, n, images)
     for slug, text in pages.items():
         (md_dir / f"{slug}.md").write_text(text + "\n")
     combined = "\n\n---\n\n".join(re.sub(r"\]\(([\w-]+)\.md\)", r"](#\1)", pages[s]) for s, _ in PAGES)
+    combined = combined.replace("](images/", "](markdown/images/")
     (out_dir / "DOCUMENTATION.md").write_text(combined + "\n")
     (out_dir / "mkdocs.yml").write_text(
         f"site_name: {n.name}\ndocs_dir: markdown\ntheme:\n  name: material\n  palette:\n    scheme: slate\n"
@@ -288,9 +340,9 @@ def build_docs(project: Project, n: Narrative, out_dir: Path) -> dict[str, str]:
     outputs = {"site": "docs/site/index.html", "markdown": "docs/DOCUMENTATION.md"}
     if shutil.which("pandoc"):
         try:
-            subprocess.run(["pandoc", str(out_dir / "DOCUMENTATION.md"), "-f", "gfm", "-o",
-                            str(out_dir / "documentation.docx"), "--metadata", f"title={n.name}"],
-                           check=True, capture_output=True, timeout=120)
+            subprocess.run(["pandoc", "DOCUMENTATION.md", "-f", "gfm", "-o", "documentation.docx",
+                            "--resource-path", str(out_dir), "--metadata", f"title={n.name}"],
+                           check=True, capture_output=True, timeout=180, cwd=str(out_dir))
             outputs["docx"] = "docs/documentation.docx"
         except (subprocess.SubprocessError, OSError):
             pass

@@ -35,6 +35,7 @@ class LLM:
     max_tokens: int = 8000
     temperature: float = 0.3
     timeout: int = 300
+    api_key: str | None = None
 
     @property
     def label(self) -> str:
@@ -90,7 +91,7 @@ class LLM:
         raise LLMError(f"LLM request failed after retries: {last}")
 
     def _anthropic(self, system: str, prompt: str, max_tokens: int) -> str:
-        key = os.environ.get("ANTHROPIC_API_KEY")
+        key = self.api_key or os.environ.get("ANTHROPIC_API_KEY")
         if not key:
             raise LLMError("ANTHROPIC_API_KEY is not set")
         base = os.environ.get("ANTHROPIC_BASE_URL", "https://api.anthropic.com").rstrip("/")
@@ -157,20 +158,22 @@ def _ollama_up() -> bool:
         return False
 
 
-def make_llm(provider: str = "auto", model: str | None = None, cache_dir: Path | None = None) -> LLM | None:
+def make_llm(provider: str = "auto", model: str | None = None, cache_dir: Path | None = None,
+             api_key: str | None = None) -> LLM | None:
     """Pick an LLM. ``auto`` prefers Claude when a key is set, then a local Ollama, else None."""
     provider = (provider or "auto").lower()
     if provider in {"none", "off", "heuristic"}:
         return None
     if provider == "auto":
-        if os.environ.get("ANTHROPIC_API_KEY"):
+        if api_key or os.environ.get("ANTHROPIC_API_KEY"):
             provider = "anthropic"
         elif _ollama_up():
             provider = "ollama"
         else:
             return None
     if provider == "anthropic":
-        return LLM("anthropic", model or os.environ.get("REPO2DEMO_MODEL", DEFAULT_ANTHROPIC_MODEL), cache_dir)
+        return LLM("anthropic", model or os.environ.get("REPO2DEMO_MODEL", DEFAULT_ANTHROPIC_MODEL), cache_dir,
+                   api_key=api_key)
     if provider == "ollama":
         return LLM("ollama", model or os.environ.get("REPO2DEMO_OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL), cache_dir,
                    max_tokens=4000)

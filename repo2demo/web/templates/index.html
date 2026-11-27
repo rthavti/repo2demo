@@ -2,76 +2,124 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>repo2demo</title>
+<title>repo2demo — docs, slides & demo video from any codebase</title>
 <style>
-:root{--bg:#0B1020;--bg2:#121a33;--surface:#182241;--text:#E8ECF8;--muted:#98A2C3;--accent:#6EE7B7;--accent2:#818CF8;--err:#f87171}
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(1200px 600px at 80% -10%,#24206155,transparent),var(--bg);color:var(--text);font:15px/1.55 Inter,system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}
-header{padding:36px 40px 8px}h1{margin:0;font-size:34px;letter-spacing:-.5px}h1 span{color:var(--accent)}
-.sub{color:var(--muted);margin-top:4px}
-main{display:grid;grid-template-columns:420px 1fr;gap:24px;padding:24px 40px 48px}
-@media(max-width:1000px){main{grid-template-columns:1fr}}
-.card{background:var(--surface);border:1px solid #ffffff10;border-radius:16px;padding:22px}
-label{display:block;font-size:13px;color:var(--muted);margin:14px 0 6px}
-input,select{width:100%;padding:11px 12px;border-radius:10px;border:1px solid #ffffff1f;background:#0d1328;color:var(--text);font:inherit}
+:root{--bg:#0B1020;--bg2:#121a33;--surface:#182241;--surface2:#0d1328;--text:#E8ECF8;--muted:#98A2C3;--accent:#6EE7B7;--accent2:#818CF8;--pink:#F472B6;--err:#f87171;--warn:#FBBF24}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(1200px 600px at 85% -10%,#2a2470aa,transparent),radial-gradient(900px 500px at -10% 110%,#0f3d3a88,transparent),var(--bg);color:var(--text);font:15px/1.55 Inter,system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}
+a{color:var(--accent2)}
+header{display:flex;justify-content:space-between;align-items:flex-end;gap:20px;padding:30px 40px 6px;flex-wrap:wrap}
+h1{margin:0;font-size:32px;letter-spacing:-.5px}h1 span{color:var(--accent)}
+.sub{color:var(--muted)}
+.caps{display:flex;gap:8px;flex-wrap:wrap}
+.cap{font-size:12px;padding:4px 10px;border-radius:999px;border:1px solid #ffffff1c;color:var(--muted)}
+.cap.ok{border-color:#10b98155;color:#a7f3d0}.cap.no{border-color:#f8717155;color:#fecaca}
+main{display:grid;grid-template-columns:400px 1fr;gap:24px;padding:20px 40px 48px}
+@media(max-width:1050px){main{grid-template-columns:1fr}}
+.card{background:var(--surface);border:1px solid #ffffff10;border-radius:18px;padding:22px}
+label{display:block;font-size:12.5px;color:var(--muted);margin:14px 0 6px;letter-spacing:.2px}
+input,select{width:100%;padding:11px 12px;border-radius:10px;border:1px solid #ffffff1f;background:var(--surface2);color:var(--text);font:inherit}
 input:focus,select:focus{outline:2px solid var(--accent2);border-color:transparent}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.checks{display:flex;gap:16px;margin-top:8px;flex-wrap:wrap}.checks label{display:flex;gap:6px;align-items:center;margin:0;color:var(--text);font-size:14px}
-.checks input{width:auto}
-button{margin-top:20px;width:100%;padding:13px;border:0;border-radius:12px;background:linear-gradient(90deg,var(--accent),#5eead4);color:#062016;font-weight:700;font-size:15px;cursor:pointer}
-button:disabled{opacity:.5;cursor:wait}
+.checks{display:flex;gap:16px;margin-top:6px;flex-wrap:wrap}.checks label{display:flex;gap:7px;align-items:center;margin:0;color:var(--text);font-size:14px}
+.checks input{width:auto;accent-color:var(--accent)}
+.examples{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.examples button{all:unset;cursor:pointer;font-size:12px;padding:3px 9px;border-radius:8px;background:#ffffff0d;color:var(--muted)}
+.examples button:hover{color:var(--accent)}
+details{margin-top:14px}summary{cursor:pointer;color:var(--muted);font-size:13px}
+.go{margin-top:20px;width:100%;padding:14px;border:0;border-radius:12px;background:linear-gradient(90deg,var(--accent),#5eead4);color:#062016;font-weight:800;font-size:15px;cursor:pointer;letter-spacing:.3px}
+.go:disabled{opacity:.5;cursor:wait}
 .jobs{margin-top:22px}.job{display:flex;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:10px;cursor:pointer;font-size:13px}
 .job:hover,.job.active{background:#ffffff0d}.job .src{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.pill{font-size:11px;padding:2px 8px;border-radius:999px;background:#ffffff14;white-space:nowrap}
+.pill{font-size:11px;padding:2px 9px;border-radius:999px;background:#ffffff14;white-space:nowrap}
 .pill.done{background:#065f46;color:#a7f3d0}.pill.running,.pill.queued{background:#3730a3;color:#c7d2fe}.pill.failed{background:#7f1d1d;color:#fecaca}.pill.partial{background:#78350f;color:#fde68a}
-pre.log{background:#070a14;border-radius:12px;padding:14px;max-height:260px;overflow:auto;font:12.5px/1.5 ui-monospace,Menlo,monospace;color:#b8c0de;white-space:pre-wrap}
-video{width:100%;border-radius:14px;background:#000;margin-top:14px}
-.links{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:16px}
-.links a{display:block;padding:14px;border-radius:12px;background:#0d1328;color:var(--text);text-decoration:none;border:1px solid #ffffff12}
+.stepper{display:flex;gap:6px;margin:18px 0 6px;flex-wrap:wrap}
+.st{flex:1;min-width:84px;font-size:11.5px;color:var(--muted);text-align:center}
+.st i{display:block;height:6px;border-radius:4px;background:#ffffff14;margin-bottom:6px;overflow:hidden}
+.st.done i{background:var(--accent)}.st.now i{background:linear-gradient(90deg,var(--accent2),var(--accent));animation:pulse 1.2s infinite alternate}
+.st.now{color:var(--text)}@keyframes pulse{from{opacity:.55}to{opacity:1}}
+.hero{display:flex;gap:16px;align-items:flex-start;justify-content:space-between}
+.hero h2{margin:0;font-size:24px}.tagline{color:var(--accent);margin-top:2px}
+.tabs{display:flex;gap:6px;margin:18px 0 0;border-bottom:1px solid #ffffff14;flex-wrap:wrap}
+.tab{all:unset;cursor:pointer;padding:9px 14px;border-radius:10px 10px 0 0;color:var(--muted);font-size:14px}
+.tab.on{background:var(--surface2);color:var(--accent);box-shadow:inset 0 -2px 0 var(--accent)}
+.panel{background:var(--surface2);border-radius:0 12px 12px 12px;padding:14px;min-height:300px}
+video{width:100%;border-radius:12px;background:#000;display:block}
+iframe{width:100%;height:640px;border:0;border-radius:10px;background:#000}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.grid a{display:block;border-radius:10px;overflow:hidden;border:1px solid #ffffff14;background:#000}.grid img{width:100%;display:block}
+.grid span{display:block;padding:6px 10px;font-size:12px;color:var(--muted);background:var(--surface)}
+.links{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.links a{display:block;padding:14px;border-radius:12px;background:var(--surface);color:var(--text);text-decoration:none;border:1px solid #ffffff12}
 .links a:hover{border-color:var(--accent)}.links b{display:block;color:var(--accent)}.links small{color:var(--muted)}
-.empty{color:var(--muted);text-align:center;padding:80px 20px}.err{color:var(--err)}
-iframe{width:100%;height:520px;border:0;border-radius:12px;margin-top:16px;background:#000}
-.tabs{display:flex;gap:8px;margin-top:16px}.tabs button{width:auto;margin:0;padding:8px 14px;background:#0d1328;color:var(--text);font-weight:500;border:1px solid #ffffff18}
-.tabs button.on{border-color:var(--accent);color:var(--accent)}
+.tour{display:grid;gap:10px}.stop{background:var(--surface);border-radius:12px;padding:14px 16px;border-left:4px solid var(--accent2)}
+.stop b{color:var(--accent)}.stop code{color:var(--muted);font-size:12.5px}
+pre.log{background:#070a14;border-radius:12px;padding:14px;max-height:280px;overflow:auto;font:12.5px/1.5 ui-monospace,Menlo,monospace;color:#b8c0de;white-space:pre-wrap;margin:0}
+.empty{color:var(--muted);text-align:center;padding:90px 20px}.empty b{display:block;color:var(--text);font-size:18px;margin-bottom:6px}
+.err{color:var(--err)}.warn{color:var(--warn);font-size:13px}
+.bar{height:4px;border-radius:3px;background:#ffffff14;margin-top:8px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent)}
 </style>
 </head>
 <body>
-<header><h1>repo<span>2</span>demo</h1><div class="sub">Point at a codebase. Get documentation, a slide deck and a one-minute narrated demo video.</div></header>
+<header>
+  <div><h1>repo<span>2</span>demo</h1><div class="sub">Point at a GitHub repo or a local folder. Get slides, an implementation walkthrough, illustrated docs and a one-minute narrated video.</div></div>
+  <div class="caps" id="caps"></div>
+</header>
 <main>
 <section>
   <form class="card" id="form">
-    <label for="source">Repository</label>
-    <input id="source" name="source" required placeholder="{{ 'https://github.com/owner/repo' if remote_only else 'https://github.com/owner/repo  or  /path/to/project' }}">
+    <label for="source">GitHub repository or local folder</label>
+    <input id="source" name="source" required autocomplete="off"
+      placeholder="{{ 'https://github.com/owner/repo' if remote_only else 'https://github.com/owner/repo   or   C:\\code\\my-app   or   ~/code/my-app' }}">
+    <div class="examples"><span class="sub" style="font-size:12px">Try:</span>
+      <button type="button" data-src="https://github.com/expressjs/express">expressjs/express</button>
+      <button type="button" data-src="https://github.com/pallets/click">pallets/click</button>
+      <button type="button" data-src="https://github.com/sindresorhus/got">sindresorhus/got</button></div>
     <div class="row">
-      <div><label for="ref">Branch / tag</label><input id="ref" name="ref" placeholder="default"></div>
-      <div><label for="provider">Content written by</label>
-        <select id="provider" name="provider"><option value="auto">Auto (Claude → Ollama → heuristic)</option>
-        <option value="anthropic">Claude</option><option value="ollama">Ollama (local)</option><option value="none">Heuristic only</option></select></div>
+      <div><label for="ref">Branch / tag (optional)</label><input id="ref" name="ref" placeholder="default branch"></div>
+      <div><label for="provider">Explanations written by</label>
+        <select id="provider" name="provider"><option value="auto">Auto (best available)</option>
+        <option value="anthropic">Claude</option><option value="ollama">Ollama (local LLM)</option><option value="none">Offline heuristics</option></select></div>
     </div>
-    <label>Outputs</label>
+    <label>Generate</label>
     <div class="checks">
-      <label><input type="checkbox" name="outputs" value="docs" checked> Docs</label>
       <label><input type="checkbox" name="outputs" value="slides" checked> Slides</label>
-      <label><input type="checkbox" name="outputs" value="video" checked> Video</label>
+      <label><input type="checkbox" name="outputs" value="docs" checked> Docs + walkthrough</label>
+      <label><input type="checkbox" name="outputs" value="video" checked> 1-min video</label>
     </div>
-    <div class="row">
-      <div><label for="duration">Video length (s)</label><input id="duration" name="duration" type="number" min="15" max="180" value="60"></div>
-      <div><label for="resolution">Resolution</label><select id="resolution" name="resolution"><option>720p</option><option>1080p</option><option>480p</option></select></div>
-    </div>
-    <div class="row">
-      <div><label for="tts">Voice engine</label><select id="tts" name="tts"><option value="auto">Auto</option><option value="piper">Piper</option><option value="espeak">eSpeak NG</option><option value="flite">Flite</option><option value="none">No narration</option></select></div>
-      <div><label>&nbsp;</label><div class="checks"><label><input type="checkbox" name="music" checked> Music</label><label><input type="checkbox" name="captions" checked> Captions</label></div></div>
-    </div>
-    <button id="go" type="submit">Generate</button>
+    <details>
+      <summary>Video & AI settings</summary>
+      <div class="row">
+        <div><label for="duration">Video length (seconds)</label><input id="duration" name="duration" type="number" min="20" max="180" value="60"></div>
+        <div><label for="resolution">Resolution</label><select id="resolution" name="resolution"><option>720p</option><option>1080p</option><option>480p</option></select></div>
+      </div>
+      <div class="row">
+        <div><label for="tts">Voice</label><select id="tts" name="tts"><option value="auto">Auto (best installed)</option><option value="piper">Piper (natural, open source)</option><option value="say">macOS voices</option><option value="sapi">Windows voices</option><option value="espeak">eSpeak NG</option><option value="flite">Flite</option><option value="none">No narration</option></select></div>
+        <div><label>&nbsp;</label><div class="checks"><label><input type="checkbox" name="music" checked> Music</label><label><input type="checkbox" name="captions" checked> Captions</label></div></div>
+      </div>
+      <label for="api_key">Claude API key (optional, used for this job only, never saved)</label>
+      <input id="api_key" name="api_key" type="password" placeholder="sk-ant-…  (or set ANTHROPIC_API_KEY before starting)">
+    </details>
+    <button class="go" id="go" type="submit">Generate</button>
     <div id="formerr" class="err"></div>
   </form>
-  <div class="card jobs"><b>Recent jobs</b><div id="jobs"></div></div>
+  <div class="card jobs"><b>History</b><div id="jobs"></div></div>
 </section>
-<section class="card" id="detail"><div class="empty">Submit a repository to get started.</div></section>
+<section class="card" id="detail"><div class="empty"><b>Nothing generated yet</b>Paste a repository link or a local path to get started.</div></section>
 </main>
 <script>
 const $ = s => document.querySelector(s);
-let current = null, timer = null;
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const STAGES = [["fetch","Fetch"],["analyze","Analyze"],["understand","Understand"],["images","Diagrams"],["docs","Docs"],["slides","Slides"],["video","Video"],["done","Done"]];
+let current = null, timer = null, tab = "video", rendered = "";
+
+document.querySelectorAll(".examples button").forEach(b => b.onclick = () => { $("#source").value = b.dataset.src; $("#source").focus(); });
+
+fetch("/api/capabilities").then(r => r.json()).then(c => {
+  const caps = [["ffmpeg", c.ffmpeg, "video"], ["voice: " + (c.tts[0] || "none"), c.tts.length > 0, ""],
+                ["Claude", c.claude, ""], ["Ollama", c.ollama, ""], ["git", c.git, ""]];
+  $("#caps").innerHTML = caps.map(([n, ok]) => `<span class="cap ${ok ? "ok" : "no"}">${ok ? "✓" : "✕"} ${esc(n)}</span>`).join("");
+  if (c.tts[0] && c.tts[0] !== "piper") $("#caps").insertAdjacentHTML("beforeend", `<span class="cap" title="pip install piper-tts for a natural voice">tip: install Piper for a natural voice</span>`);
+});
 
 $("#form").addEventListener("submit", async e => {
   e.preventDefault(); $("#formerr").textContent = "";
@@ -85,7 +133,7 @@ $("#form").addEventListener("submit", async e => {
     const r = await fetch("/api/jobs", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || r.statusText);
-    select(j.id); loadJobs();
+    $("#api_key").value = ""; tab = "video"; select(j.id); loadJobs();
   } catch (err) { $("#formerr").textContent = err.message; }
   finally { $("#go").disabled = false; }
 });
@@ -93,45 +141,78 @@ $("#form").addEventListener("submit", async e => {
 async function loadJobs() {
   const jobs = await (await fetch("/api/jobs")).json();
   $("#jobs").innerHTML = jobs.length ? jobs.map(j => `<div class="job ${j.id === current ? "active" : ""}" onclick="select('${j.id}')">
-     <span class="src">${esc(j.source)}</span><span class="pill ${j.status}">${j.status}</span></div>`).join("") : '<div class="sub">No jobs yet.</div>';
+     <span class="src">${esc(j.report?.project || j.source)}</span><span class="pill ${j.status}">${j.status}</span></div>`).join("") : '<div class="sub" style="margin-top:8px">No jobs yet.</div>';
 }
-
-function select(id) { current = id; clearTimeout(timer); poll(); loadJobs(); }
-
+function select(id) { current = id; rendered = ""; history.replaceState(null, "", "#" + id + "/" + tab); clearTimeout(timer); poll(); loadJobs(); }
 async function poll() {
   if (!current) return;
   const j = await (await fetch(`/api/jobs/${current}`)).json();
   render(j);
-  if (["queued", "running"].includes(j.status)) timer = setTimeout(poll, 1500); else loadJobs();
+  if (["queued", "running"].includes(j.status)) timer = setTimeout(poll, 1200); else loadJobs();
+}
+function setTab(t) { tab = t; rendered = ""; history.replaceState(null, "", "#" + current + "/" + t); poll(); }
+
+function stepper(j) {
+  const idx = STAGES.findIndex(s => s[0] === (j.stage || "fetch"));
+  const finished = ["done", "partial"].includes(j.status);
+  return `<div class="stepper">${STAGES.map(([k, label], i) => {
+    const cls = finished || i < idx ? "done" : (i === idx && j.status === "running" ? "now" : "");
+    return `<div class="st ${cls}"><i></i>${label}</div>`; }).join("")}</div>` +
+    (j.stage === "video" && j.status === "running" && j.video_progress ? `<div class="bar"><i style="width:${Math.round(j.video_progress * 100)}%"></i></div>` : "");
 }
 
-function render(j) {
-  const base = `/jobs/${j.id}/`;
-  const o = (j.report && j.report.outputs) || {};
-  let html = `<div style="display:flex;justify-content:space-between;gap:12px;align-items:center">
-    <div><b style="font-size:18px">${esc(j.report?.project || j.source)}</b><div class="sub">${esc(j.source)}</div></div>
-    <span class="pill ${j.status}">${j.status}</span></div>`;
-  if (o.video) html += `<video controls preload="metadata" poster="${base}${o.video.poster}" src="${base}${o.video.mp4}"><track kind="captions" src="${base}${o.video.srt}" default></video>`;
-  const links = [];
-  if (o.docs) { links.push(["Docs site", base + o.docs.site, "browse the generated documentation"]);
-                links.push(["DOCUMENTATION.md", base + o.docs.markdown, "single-file markdown"]);
-                if (o.docs.docx) links.push(["Word document", base + o.docs.docx, ".docx via pandoc"]); }
-  if (o.slides) { links.push(["Present slides", base + o.slides.html, "reveal.js in the browser"]);
-                  links.push(["PowerPoint", base + o.slides.pptx, ".pptx with speaker notes"]); }
-  if (o.video) links.push(["Video file", base + o.video.mp4, `${o.video.duration}s · voice: ${o.video.tts}`]);
-  if (j.report) links.push(["Everything (.zip)", `/jobs/${j.id}.zip`, "all outputs + analysis json"]);
-  if (links.length) html += `<div class="links">${links.map(([t, h, s]) => `<a href="${h}" target="_blank"><b>${t}</b><small>${esc(s)}</small></a>`).join("")}</div>`;
-  if (o.slides || o.docs) html += `<div class="tabs">${o.slides ? `<button class="on" onclick="frame(this,'${base}${o.slides.html}')">Slides</button>` : ""}${o.docs ? `<button class="${o.slides ? "" : "on"}" onclick="frame(this,'${base}${o.docs.site}')">Docs</button>` : ""}</div>
-     <iframe id="preview" src="${base}${o.slides ? o.slides.html : o.docs.site}"></iframe>`;
-  if (j.report && Object.keys(j.report.errors || {}).length) html += Object.entries(j.report.errors).map(([k, v]) => `<p class="err">${esc(k)}: ${esc(v)}</p>`).join("");
-  html += `<label>Log</label><pre class="log">${esc((j.log || []).join("\n"))}</pre>`;
-  const keepFrame = document.getElementById("preview");
-  if (keepFrame && j.status === "done" && $("#detail").dataset.job === j.id && $("#detail").dataset.status === j.status) return;
-  $("#detail").innerHTML = html; $("#detail").dataset.job = j.id; $("#detail").dataset.status = j.status;
+async function render(j) {
+  const base = `/jobs/${j.id}/`, rep = j.report || {}, o = rep.outputs || {};
+  const key = j.id + j.status + (j.log || []).length + tab;
+  if (key === rendered) return; rendered = key;
+  let narr = null;
+  if (j.report) { try { narr = await (await fetch(base + "narrative.json")).json(); } catch (e) {} }
+  let h = `<div class="hero"><div><h2>${esc(narr?.name || rep.project || j.source)}</h2>
+      ${narr ? `<div class="tagline">${esc(narr.tagline)}</div>` : `<div class="sub">${esc(j.source)}</div>`}</div>
+      <span class="pill ${j.status}">${j.status}</span></div>`;
+  h += stepper(j);
+  const tabs = [];
+  if (o.video) tabs.push(["video", "Video"]);
+  if (o.slides) tabs.push(["slides", "Slides"]);
+  if (narr?.tour?.length) tabs.push(["tour", "Implementation"]);
+  if (o.docs) tabs.push(["docs", "Docs"]);
+  if (o.images) tabs.push(["images", "Images"]);
+  if (j.report) tabs.push(["files", "Downloads"]);
+  tabs.push(["log", "Log"]);
+  if (!tabs.find(t => t[0] === tab)) tab = tabs[0][0];
+  h += `<div class="tabs">${tabs.map(([k, l]) => `<button class="tab ${k === tab ? "on" : ""}" onclick="setTab('${k}')">${l}</button>`).join("")}</div><div class="panel">`;
+  if (tab === "video" && o.video) h += `<video controls autoplay muted playsinline preload="metadata" poster="${base}${o.video.poster}" src="${base}${o.video.mp4}"><track kind="captions" src="${base}${o.video.srt}" default></video>
+      <div class="sub" style="margin-top:8px">${o.video.duration}s · voice: ${esc(o.video.tts)} · unmute to hear the narration</div>`;
+  else if (tab === "slides") h += `<iframe src="${base}${o.slides.html}" allowfullscreen></iframe><div class="sub" style="margin-top:6px">Arrow keys to navigate · press F for fullscreen, S for speaker notes · <a href="${base}${o.slides.pptx}">download .pptx</a></div>`;
+  else if (tab === "tour") h += `<div class="tour">${narr.tour.map((t, i) => `<div class="stop"><b>Step ${i + 1}: ${esc(t.symbol)}</b> <code>${esc(t.file)}:${t.start}</code><div>${esc(t.explanation)}</div>
+      ${o.images?.["tour-" + (i + 1)] ? `<img src="${base}${o.images["tour-" + (i + 1)]}" style="width:100%;border-radius:10px;margin-top:10px">` : ""}</div>`).join("")}</div>
+      <p><a href="${base}docs/site/walkthrough.html" target="_blank">Open the full walkthrough page →</a></p>`;
+  else if (tab === "docs") h += `<iframe src="${base}${o.docs.site}"></iframe>`;
+  else if (tab === "images") h += `<div class="grid">${Object.entries(o.images).map(([k, v]) => `<a href="${base}${v}" target="_blank"><img loading="lazy" src="${base}${v}"><span>${esc(k)}</span></a>`).join("")}</div>`;
+  else if (tab === "files") {
+    const L = [];
+    if (o.video) L.push(["demo.mp4", base + o.video.mp4, "the narrated video"], ["Captions (.srt)", base + o.video.srt, "subtitles"]);
+    if (o.slides) L.push(["slides.pptx", base + o.slides.pptx, "PowerPoint with speaker notes"], ["slides.html", base + o.slides.html, "reveal.js deck"], ["Marp markdown", base + o.slides.marp, "slides as markdown"]);
+    if (o.docs) { L.push(["Docs site", base + o.docs.site, "illustrated HTML docs"], ["DOCUMENTATION.md", base + o.docs.markdown, "single markdown file"]);
+                  if (o.docs.docx) L.push(["documentation.docx", base + o.docs.docx, "Word document with images"]); }
+    L.push(["Everything (.zip)", `/jobs/${j.id}.zip`, "all outputs"], ["narrative.json", base + "narrative.json", "the generated story"], ["analysis.json", base + "analysis.json", "static analysis"]);
+    h += `<div class="links">${L.map(([t, href, s]) => `<a href="${href}" target="_blank"><b>${esc(t)}</b><small>${esc(s)}</small></a>`).join("")}</div>`;
+  } else h += `<pre class="log">${esc((j.log || []).join("\n"))}</pre>`;
+  h += `</div>`;
+  if (rep.errors) for (const [k, v] of Object.entries(rep.errors)) h += `<p class="err">${esc(k)} failed: ${esc(v)}</p>`;
+  if (rep.warnings?.length) h += rep.warnings.map(w => `<p class="warn">⚠ ${esc(w)}</p>`).join("");
+  if (narr && narr.generated_by === "heuristic") h += `<p class="warn">Explanations came from offline heuristics. Add a Claude API key (or run Ollama) for much better English and a deeper walkthrough.</p>`;
+  if (j.status === "running" || j.status === "queued") {
+    const last = (j.log || []).slice(-1)[0] || "Queued…";
+    h += `<p class="sub" style="margin-top:12px">${esc(last)}</p>`;
+  }
+  const keepVideo = tab === "video" && document.querySelector("#detail video") && $("#detail").dataset.job === j.id && o.video;
+  if (keepVideo) return;
+  $("#detail").innerHTML = h; $("#detail").dataset.job = j.id;
   const log = document.querySelector("pre.log"); if (log) log.scrollTop = log.scrollHeight;
 }
-function frame(btn, src) { document.querySelectorAll(".tabs button").forEach(b => b.classList.remove("on")); btn.classList.add("on"); $("#preview").src = src; }
 loadJobs();
+if (location.hash.length > 1) { const [id, t] = location.hash.slice(1).split("/"); if (t) tab = t; select(id); }
 </script>
 </body>
 </html>

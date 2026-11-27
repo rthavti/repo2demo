@@ -1,8 +1,10 @@
-"""Slide deck generator: PowerPoint (.pptx), reveal.js HTML and Marp markdown from one outline."""
+"""Slide deck generator: PowerPoint (.pptx), a self-contained HTML deck and Marp markdown from one outline."""
 from __future__ import annotations
 
 import html
 import json
+import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -51,7 +53,7 @@ def build_outline(project: Project, n: Narrative) -> list[Slide]:
                             items=[(c.name, c.responsibility, c.depends_on) for c in n.components[:6]],
                             notes=narr.get("architecture", "")))
     if n.data_flow:
-        slides.append(Slide("flow", "How it works", items=n.data_flow[:6]))
+        slides.append(Slide("flow", "How it works", items=n.data_flow[:6], notes=narr.get("flow", "")))
     langs = list(project.languages.items())[:6]
     slides.append(Slide("stats", "By the numbers", items=[
         ("Source files", f"{len(project.source_files()):,}"), ("Lines of code", f"{project.total_lines:,}"),
@@ -59,10 +61,18 @@ def build_outline(project: Project, n: Narrative) -> list[Slide]:
         (("Recent contributors" if project.git.shallow else "Contributors") if project.git.contributors else "Languages",
          str(project.git.contributors or len(project.languages)))], code=json.dumps(langs),
         notes=narr.get("stats", "")))
-    if n.highlight:
+    if n.tour:
+        slides.append(Slide("flow", "Implementation walkthrough",
+                            items=[f"{t.symbol} — {t.explanation}" for t in n.tour],
+                            notes="The next slides follow the code path step by step."))
+        for i, t in enumerate(n.tour, 1):
+            slides.append(Slide("code", f"Step {i}: {t.symbol}", subtitle=f"{t.file} · lines {t.start}–{t.end}",
+                                body=t.explanation + (f"\n\nIn this module: {t.context}" if t.context else ""), code=t.code, language=t.language,
+                                notes=narr.get(f"tour{i}", t.narration), items=[list(r) for r in t.focus]))
+    elif n.highlight:
         h = n.highlight
         slides.append(Slide("code", "Under the hood", subtitle=f"{h.symbol} · {h.file}", body=h.explanation,
-                            code=h.code, language=h.language, notes=narr.get("code", "")))
+                            code=h.code, language=h.language))
     if n.tech_stack:
         slides.append(Slide("chips", "Tech stack", items=n.tech_stack))
     if n.getting_started:
@@ -153,6 +163,13 @@ def _code_runs(tf, code: str, language: str, size: int):
             st = style.style_for_token(ttype)
             r.font.color.rgb = _rgb("#" + st["color"]) if st["color"] else _rgb("#F8F8F2")
             r.font.bold = bool(st["bold"])
+        p.line_spacing = 1.0
+
+
+def _tight(tf) -> None:
+    for p in tf.paragraphs:
+        p.line_spacing = 1.0
+        p.space_before = p.space_after = 0
 
 
 def build_pptx(project: Project, n: Narrative, outline: list[Slide], path: Path) -> None:
@@ -260,14 +277,29 @@ def build_pptx(project: Project, n: Narrative, outline: list[Slide], path: Path)
         elif s.kind == "code":
             _text(slide, L, Inches(1.25), CW, Inches(0.4), s.subtitle, 15, theme.ACCENT)
             lines = s.code.count("\n") + 1
-            size = 16 if lines <= 12 else 14 if lines <= 16 else 12
-            _box(slide, L, Inches(1.8), CW, Inches(4.6), fill="#0A0E1A", line="#2A3358")
-            tb = slide.shapes.add_textbox(L + Inches(0.3), Inches(1.95), CW - Inches(0.6), Inches(4.3))
+            size = 14 if lines <= 14 else 12 if lines <= 18 else 10.5
+            code_w = Inches(7.9)
+            _box(slide, L, Inches(1.8), code_w, Inches(5.2), fill="#0A0E1A", line="#2A3358")
+            for a_, b_ in s.items:  # focus lines
+                top = Inches(1.95) + Pt(size * 1.18) * (a_ - 1)
+                hgt = Pt(size * 1.18) * (b_ - a_ + 1)
+                if top + hgt < Inches(6.9):
+                    _box(slide, L + Inches(0.08), int(top), code_w - Inches(0.16), int(hgt), fill="#1E2550",
+                         shape=MSO_SHAPE.RECTANGLE)
+            tb = slide.shapes.add_textbox(L + Inches(0.25), Inches(1.95), code_w - Inches(0.4), Inches(4.9))
             tb.text_frame.word_wrap = True
             tb.text_frame.auto_size = None
+            for side in ("margin_top", "margin_bottom"):
+                setattr(tb.text_frame, side, 0)
             _code_runs(tb.text_frame, s.code, s.language, size)
+            _tight(tb.text_frame)
+            rx = L + code_w + Inches(0.35)
+            rw = CW - code_w - Inches(0.35)
+            _box(slide, rx, Inches(1.8), rw, Inches(5.2))
+            _box(slide, rx, Inches(1.8), Inches(0.09), Inches(5.2), fill=theme.ACCENT, shape=MSO_SHAPE.RECTANGLE)
+            _text(slide, rx + Inches(0.3), Inches(2.0), rw - Inches(0.5), Inches(0.4), "WHAT IT DOES", 12, theme.ACCENT, bold=True)
             if s.body:
-                _text(slide, L, Inches(6.5), CW, Inches(0.6), s.body, 15, theme.MUTED)
+                _text(slide, rx + Inches(0.3), Inches(2.45), rw - Inches(0.5), Inches(4.3), s.body, 17)
         elif s.kind == "chips":
             x, y = L, TOP + Inches(0.3)
             for j, t in enumerate(s.items):
@@ -300,56 +332,102 @@ def build_pptx(project: Project, n: Narrative, outline: list[Slide], path: Path)
 
 
 # =============================================================================
-# reveal.js
+# self-contained HTML deck
 # =============================================================================
-REVEAL_TEMPLATE = """<!doctype html>
+DECK_TEMPLATE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ name }} — slides</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5/dist/reveal.css">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/reveal.js@5/dist/theme/black.css">
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11/styles/monokai.min.css">
 <style>
-:root{--r-background-color:{{ t.BG }};--r-main-color:{{ t.TEXT }};--r-heading-color:{{ t.TEXT }};--r-link-color:{{ t.ACCENT_2 }};
---r-main-font:Inter,system-ui,sans-serif;--r-heading-font:Inter,system-ui,sans-serif;--r-heading-text-transform:none;--r-main-font-size:30px}
-.reveal h2{font-weight:800;border-left:10px solid {{ t.ACCENT }};padding-left:18px;text-align:left}
-.reveal .sub{color:{{ t.ACCENT }};font-size:1.1em}.reveal .muted{color:{{ t.MUTED }}}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:18px;text-align:left}
-.card{background:{{ t.SURFACE }};border-radius:14px;padding:18px 22px;border-left:6px solid var(--c)}
-.card b{display:block;font-size:.85em;margin-bottom:6px}.card span{color:{{ t.MUTED }};font-size:.62em;line-height:1.4;display:block}
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}.stat{background:{{ t.SURFACE }};border-radius:14px;padding:18px}
-.stat b{font-size:1.6em;display:block}.stat span{color:{{ t.MUTED }};font-size:.6em}
-.bar{display:flex;align-items:center;gap:12px;margin:8px 0;font-size:.6em;text-align:left}.bar i{display:block;height:22px;border-radius:6px}
-.chips span{display:inline-block;margin:8px;padding:10px 20px;border-radius:999px;border:2px solid var(--c);font-size:.75em}
-.flow li{margin:.5em 0;font-size:.8em;text-align:left}.reveal pre{width:100%;font-size:.5em;box-shadow:none}
-.reveal pre code{max-height:520px;border-radius:12px;padding:20px}.mermaid{background:{{ t.SURFACE }};border-radius:14px;padding:12px}
-.steps{text-align:left;font-size:.7em}.steps pre{font-size:.75em}
-</style></head><body><div class="reveal"><div class="slides">
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:#05070f;overflow:hidden}
+body{font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:{{ t.TEXT }}}
+#stage{position:absolute;left:50%;top:50%;width:1280px;height:720px;transform-origin:center center}
+.slide{position:absolute;inset:0;padding:56px 72px;background:linear-gradient(160deg,{{ t.BG }} 0%,{{ t.BG_2 }} 100%);
+  opacity:0;pointer-events:none;transition:opacity .45s ease,transform .45s ease;transform:translateX(24px);overflow:hidden}
+.slide.on{opacity:1;pointer-events:auto;transform:none}.slide.past{transform:translateX(-24px)}
+.slide.lead{display:flex;flex-direction:column;justify-content:center;background:radial-gradient(800px 400px at 80% 0%,#2a2470,transparent),
+  radial-gradient(700px 400px at 0% 100%,#0f3d3a,transparent),{{ t.BG }}}
+.lead h1{font-size:76px;margin:0;font-weight:800;letter-spacing:-1px}.lead .sub{font-size:30px;color:{{ t.ACCENT }};margin-top:10px}
+.lead .bar{width:140px;height:8px;border-radius:4px;background:{{ t.ACCENT_2 }};margin-bottom:28px}.lead .src{color:{{ t.MUTED }};margin-top:40px;font:18px ui-monospace,monospace}
+h2{margin:0 0 30px;font-size:40px;font-weight:800;border-left:10px solid {{ t.ACCENT }};padding-left:18px;line-height:1.15}
+p{font-size:26px;line-height:1.5;margin:0 0 18px}.muted{color:{{ t.MUTED }}}.acc{color:{{ t.ACCENT }}}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
+.card{background:{{ t.SURFACE }};border-radius:16px;padding:18px 22px;border-left:6px solid var(--c,{{ t.ACCENT }})}
+.card b{display:block;font-size:22px;margin-bottom:6px}.card span{color:{{ t.MUTED }};font-size:17px;line-height:1.45;display:block}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:34px}.stat{background:{{ t.SURFACE }};border-radius:16px;padding:22px;text-align:center}
+.stat b{font-size:46px;display:block}.stat span{color:{{ t.MUTED }};font-size:17px}
+.lbar{display:flex;align-items:center;gap:14px;margin:12px 0;font-size:19px}.lbar i{display:block;height:24px;border-radius:6px}
+.chips span{display:inline-block;margin:10px;padding:12px 24px;border-radius:999px;border:2px solid var(--c);font-size:24px}
+ol.flow{list-style:none;padding:0;margin:0;counter-reset:s}ol.flow li{counter-increment:s;display:flex;gap:18px;align-items:flex-start;margin:0 0 18px;font-size:22px;line-height:1.4}
+ol.flow li:before{content:counter(s);flex:0 0 44px;height:44px;border-radius:50%;background:{{ t.ACCENT_2 }};color:{{ t.BG }};font-weight:800;display:grid;place-items:center}
+.code{display:grid;grid-template-columns:1fr 330px;gap:20px;height:540px}
+.code .hl{background:#0a0e1a;border:1px solid #2a3358;border-radius:14px;padding:14px 0;overflow:hidden;font:15px/1.5 "JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
+.code .hl pre{margin:0;padding:0 18px;white-space:pre}.code .hl .hll{background:#25306299;display:block;box-shadow:inset 4px 0 {{ t.ACCENT }}}
+.code .hl .linenos{color:#4b5578;padding-right:14px;user-select:none}
+.code .side{background:{{ t.SURFACE }};border-radius:14px;padding:22px;border-left:6px solid {{ t.ACCENT }};font-size:18px;line-height:1.5;overflow:hidden}
+.code .side small{display:block;color:{{ t.ACCENT }};font-weight:700;letter-spacing:1px;margin-bottom:10px}
+.subline{font:16px ui-monospace,monospace;color:{{ t.ACCENT }};margin:-18px 0 18px}
+.steps .st{margin-bottom:16px}.steps b{color:{{ t.ACCENT }};font-size:21px}.steps pre{background:#0a0e1a;border-radius:10px;padding:10px 16px;margin:8px 0 0;font:16px ui-monospace,monospace;color:#f8f8f2;white-space:pre-wrap}
+.archimg{max-width:100%;max-height:560px;border-radius:14px;display:block;margin:auto}
+.fragment{opacity:0;transform:translateY(10px);transition:all .35s}.fragment.shown{opacity:1;transform:none}
+#hud{position:fixed;bottom:0;left:0;right:0;height:4px;background:#ffffff10}#hud i{display:block;height:100%;background:{{ t.ACCENT }};transition:width .3s}
+#num{position:fixed;right:16px;bottom:12px;color:{{ t.MUTED }};font-size:13px}
+#notes{position:fixed;left:0;right:0;bottom:4px;max-height:34%;overflow:auto;background:#000c;color:#e8ecf8;padding:14px 22px;font-size:17px;display:none}
+#help{position:fixed;left:16px;bottom:12px;color:#5b6488;font-size:12px}
+{{ pyg_css }}
+</style></head><body>
+<div id="stage">
 {% for s in slides %}
-<section{% if s.kind in ['title','closing'] %} data-background-gradient="linear-gradient(135deg, {{ t.BG }} 0%, {{ t.BG_2 }} 60%, #1d1b4b 100%)"{% endif %}>
+<section class="slide{% if s.kind in ['title','closing'] %} lead{% endif %}" data-notes="{{ s.notes }}">
 {% if s.kind in ['title','closing'] %}
-  <h1 style="font-weight:800">{{ s.title }}</h1><p class="sub">{{ s.subtitle }}</p>{% if s.body %}<p class="muted" style="font-size:.6em">{{ s.body }}</p>{% endif %}
+  <div class="bar"></div><h1>{{ s.title }}</h1><div class="sub">{{ s.subtitle }}</div>{% if s.body %}<div class="src">{{ s.body }}</div>{% endif %}
 {% else %}<h2>{{ s.title }}</h2>{% endif %}
-{% if s.kind == 'text' %}<p style="text-align:left">{{ s.body }}</p>{% if s.subtitle %}<p class="muted" style="text-align:left;font-size:.75em">{{ s.subtitle }}</p>{% endif %}
-{% elif s.kind == 'bullets' %}<div class="grid">{% for t, d in s.items %}<div class="card fragment" style="--c:{{ palette[loop.index0 % 8] }}"><b>{{ t }}</b><span>{{ d }}</span></div>{% endfor %}</div>
-{% elif s.kind == 'architecture' %}<div class="mermaid">{{ mermaid }}</div>
+{% if s.kind == 'text' %}<p>{{ s.body }}</p>{% if s.subtitle %}<p class="muted fragment" style="font-size:22px">{{ s.subtitle }}</p>{% endif %}
+{% elif s.kind == 'bullets' %}<div class="grid">{% for t_, d in s.items %}<div class="card fragment" style="--c:{{ palette[loop.index0 % 8] }}"><b>{{ t_ }}</b><span>{{ d }}</span></div>{% endfor %}</div>
+{% elif s.kind == 'architecture' %}{% if arch_img %}<img class="archimg" src="{{ arch_img }}" alt="architecture">{% else %}<div class="grid">{% for nm, r, deps in s.items %}<div class="card" style="--c:{{ palette[loop.index0 % 8] }}"><b>{{ nm }}</b><span>{{ r }}</span></div>{% endfor %}</div>{% endif %}
 {% elif s.kind == 'flow' %}<ol class="flow">{% for st in s.items %}<li class="fragment">{{ st }}</li>{% endfor %}</ol>
 {% elif s.kind == 'stats' %}<div class="stats">{% for l, v in s.items %}<div class="stat"><b style="color:{{ palette[loop.index0] }}">{{ v }}</b><span>{{ l }}</span></div>{% endfor %}</div>
-  <div style="margin-top:30px">{% for l, v in langs %}<div class="bar"><span style="width:180px">{{ l }}</span><i style="width:{{ (v / maxlang * 70)|round(1) }}%;background:{{ lang_color(l, loop.index0) }}"></i><span class="muted">{{ '{:,}'.format(v) }}</span></div>{% endfor %}</div>
-{% elif s.kind == 'code' %}<p class="sub" style="font-size:.6em;text-align:left">{{ s.subtitle }}</p><pre><code class="language-{{ hl_lang }}" data-trim data-line-numbers>{{ s.code }}</code></pre><p class="muted" style="font-size:.55em">{{ s.body }}</p>
-{% elif s.kind == 'chips' %}<div class="chips">{% for c in s.items %}<span style="--c:{{ palette[loop.index0 % 8] }}">{{ c }}</span>{% endfor %}</div>
-{% elif s.kind == 'steps' %}<div class="steps">{% for t, c in s.items %}<div class="fragment"><b style="color:{{ t_accent }}">{{ loop.index }}. {{ t }}</b>{% if c %}<pre><code class="language-bash" data-trim>{{ c }}</code></pre>{% endif %}</div>{% endfor %}</div>
+  {% for l, v in langs %}<div class="lbar"><span style="width:200px">{{ l }}</span><i style="width:{{ (v / maxlang * 60)|round(1) }}%;background:{{ lang_color(l, loop.index0) }}"></i><span class="muted">{{ '{:,}'.format(v) }}</span></div>{% endfor %}
+{% elif s.kind == 'code' %}<div class="subline">{{ s.subtitle }}</div>
+  <div class="code"><div class="hl">{{ code_html(s) | safe }}</div><div class="side"><small>WHAT IT DOES</small>{{ s.body }}</div></div>
+{% elif s.kind == 'chips' %}<div class="chips">{% for c in s.items %}<span class="fragment" style="--c:{{ palette[loop.index0 % 8] }}">{{ c }}</span>{% endfor %}</div>
+{% elif s.kind == 'steps' %}<div class="steps">{% for t_, c in s.items %}<div class="st fragment"><b>{{ loop.index }}. {{ t_ }}</b>{% if c %}<pre>{{ c }}</pre>{% endif %}</div>{% endfor %}</div>
 {% endif %}
-{% if s.notes %}<aside class="notes">{{ s.notes }}</aside>{% endif %}
 </section>
 {% endfor %}
-</div></div>
-<script src="https://cdn.jsdelivr.net/npm/reveal.js@5/dist/reveal.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/reveal.js@5/plugin/highlight/highlight.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/reveal.js@5/plugin/notes/notes.js"></script>
-<script type="module">
-import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
-mermaid.initialize({startOnLoad:false, theme:"dark"});
-Reveal.initialize({hash:true, slideNumber:true, plugins:[RevealHighlight, RevealNotes]}).then(() => mermaid.run());
+</div>
+<div id="hud"><i></i></div><div id="num"></div><div id="notes"></div>
+<div id="help">← → navigate · F fullscreen · N notes</div>
+<script>
+(() => {
+  const slides = [...document.querySelectorAll(".slide")];
+  const stage = document.getElementById("stage");
+  let i = Math.max(0, Math.min(slides.length - 1, (parseInt(location.hash.slice(1)) || 1) - 1));
+  const fit = () => { const k = Math.min(innerWidth / 1280, innerHeight / 720);
+    stage.style.transform = `translate(-50%,-50%) scale(${k})`; };
+  const frags = s => [...s.querySelectorAll(".fragment")];
+  function show(n, fromBack) {
+    i = Math.max(0, Math.min(slides.length - 1, n));
+    slides.forEach((s, k) => { s.classList.toggle("on", k === i); s.classList.toggle("past", k < i); });
+    frags(slides[i]).forEach(f => f.classList.toggle("shown", !!fromBack));
+    document.querySelector("#hud i").style.width = ((i + 1) / slides.length * 100) + "%";
+    document.getElementById("num").textContent = (i + 1) + " / " + slides.length;
+    document.getElementById("notes").textContent = slides[i].dataset.notes || "";
+    history.replaceState(null, "", "#" + (i + 1));
+  }
+  function next() { const f = frags(slides[i]).find(x => !x.classList.contains("shown")); if (f) f.classList.add("shown"); else if (i < slides.length - 1) show(i + 1); }
+  function prev() { const s = frags(slides[i]).filter(x => x.classList.contains("shown")); if (s.length) s.pop().classList.remove("shown"); else if (i > 0) show(i - 1, true); }
+  addEventListener("keydown", e => {
+    if (["ArrowRight", "ArrowDown", "PageDown", " ", "Enter"].includes(e.key)) { e.preventDefault(); next(); }
+    else if (["ArrowLeft", "ArrowUp", "PageUp", "Backspace"].includes(e.key)) { e.preventDefault(); prev(); }
+    else if (e.key === "Home") show(0); else if (e.key === "End") show(slides.length - 1, true);
+    else if (e.key === "f" || e.key === "F") { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.(); }
+    else if (e.key === "n" || e.key === "N" || e.key === "s") { const el = document.getElementById("notes"); el.style.display = el.style.display === "block" ? "none" : "block"; }
+  });
+  addEventListener("click", e => { if (e.target.closest("a")) return; (e.clientX > innerWidth / 3 ? next : prev)(); });
+  addEventListener("resize", fit); fit();
+  slides.forEach(s => s.style.transition = "none"); show(i);
+  requestAnimationFrame(() => requestAnimationFrame(() => slides.forEach(s => s.style.transition = "")));
+})();
 </script></body></html>"""
 
 
@@ -357,14 +435,31 @@ def _hljs_lang(lang: str) -> str:
     return {"C#": "csharp", "C++": "cpp", "Shell": "bash", "Robot Framework": "plaintext"}.get(lang, lang.lower())
 
 
-def build_reveal(project: Project, n: Narrative, outline: list[Slide], path: Path) -> None:
+def _code_html(s: Slide) -> str:
+    from pygments import highlight
+    from pygments.formatters import HtmlFormatter as _HF
+    try:
+        lexer = get_lexer_by_name(_hljs_lang(s.language).replace("plaintext", "text"))
+    except ClassNotFound:
+        lexer = TextLexer()
+    hl = sorted({ln for a, b in s.items for ln in range(a, b + 1)})
+    start = 1
+    m = re.search(r"lines (\d+)", s.subtitle)
+    if m:
+        start = int(m.group(1))
+    return highlight(s.code, lexer, _HF(style="monokai", nowrap=False, hl_lines=hl, linenos="inline",
+                                        linenostart=start, cssclass="pyg"))
+
+
+def build_reveal(project: Project, n: Narrative, outline: list[Slide], path: Path, arch_img: str = "") -> None:
+    """Self-contained HTML deck (no CDN): keyboard/click navigation, fragments, notes, fullscreen."""
+    from pygments.formatters import HtmlFormatter as _HF
     env = Environment(autoescape=select_autoescape(["html"]))
     langs = list(project.languages.items())[:6]
-    hl = next((s for s in outline if s.kind == "code"), None)
-    html_out = env.from_string(REVEAL_TEMPLATE).render(
-        name=n.name, slides=outline, t=theme, palette=theme.PALETTE, mermaid=components_mermaid(n),
-        langs=langs, maxlang=max([v for _, v in langs] or [1]), lang_color=theme.lang_color,
-        hl_lang=_hljs_lang(hl.language) if hl else "plaintext", t_accent=theme.ACCENT)
+    html_out = env.from_string(DECK_TEMPLATE).render(
+        name=n.name, slides=outline, t=theme, palette=theme.PALETTE, langs=langs,
+        maxlang=max([v for _, v in langs] or [1]), lang_color=theme.lang_color, arch_img=arch_img,
+        code_html=_code_html, pyg_css=_HF(style="monokai").get_style_defs(".pyg") + ".pyg{background:transparent!important}")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(html_out)
 
@@ -402,10 +497,17 @@ def build_marp(n: Narrative, outline: list[Slide], path: Path) -> None:
     path.write_text("\n".join(out))
 
 
-def build_slides(project: Project, n: Narrative, out_dir: Path) -> dict[str, str]:
+def build_slides(project: Project, n: Narrative, out_dir: Path, images_dir: Path | None = None,
+                 images: dict[str, str] | None = None) -> dict[str, str]:
     out_dir.mkdir(parents=True, exist_ok=True)
     outline = build_outline(project, n)
     build_pptx(project, n, outline, out_dir / "slides.pptx")
-    build_reveal(project, n, outline, out_dir / "slides.html")
+    arch_img = ""
+    if images and images_dir and "architecture" in images:
+        (out_dir / "images").mkdir(exist_ok=True)
+        for name in images.values():
+            shutil.copy2(images_dir / name, out_dir / "images" / name)
+        arch_img = f"images/{images['architecture']}"
+    build_reveal(project, n, outline, out_dir / "slides.html", arch_img)
     build_marp(n, outline, out_dir / "slides.marp.md")
     return {"pptx": "slides/slides.pptx", "html": "slides/slides.html", "marp": "slides/slides.marp.md"}

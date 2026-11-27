@@ -38,7 +38,7 @@ def test_slides(sample_repo, tmp_path):
     assert len(prs.slides) >= 8
     assert prs.slides[0].notes_slide.notes_text_frame.text
     html = (tmp_path / "slides" / "slides.html").read_text()
-    assert "reveal.js" in html and n.name in html
+    assert "<section class=\"slide" in html and n.name in html and "cdn." not in html
     assert (tmp_path / "slides" / "slides.marp.md").read_text().startswith("---\nmarp: true")
 
 
@@ -90,3 +90,15 @@ def test_web_api(sample_repo, tmp_path):
 
     remote_app = create_app(tmp_path / "web2", remote_only=True)
     assert remote_app.test_client().post("/api/jobs", json={"source": str(sample_repo)}).status_code == 400
+
+
+def test_images_and_walkthrough(sample_repo, tmp_path):
+    from repo2demo.generators.images import build_images
+    p = analyze(sample_repo)
+    n = heuristic_narrative(p)
+    imgs = build_images(p, n, tmp_path / "img", width=800, height=450)
+    assert {"architecture", "tour-1", "dependency-graph"} <= set(imgs)
+    build_docs(p, n, tmp_path / "docs", tmp_path / "img", imgs)
+    walk = (tmp_path / "docs" / "markdown" / "walkthrough.md").read_text()
+    assert "images/tour-1.png" in walk and "Step 1" in walk
+    assert (tmp_path / "docs" / "site" / "images" / "tour-1.png").exists()

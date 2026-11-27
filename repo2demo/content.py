@@ -22,14 +22,34 @@ from typing import Any, Callable
 
 from .analyzer import is_aux
 from .analyzer.model import FileInfo, Project
+from .english import describe_action, intro_sentence, join_list, lower_first, round_number, sequence
 from .llm import LLM, LLMError
 
 log = logging.getLogger(__name__)
 
-SCENE_ORDER = ["intro", "problem", "stats", "architecture", "features", "code", "quickstart", "outro"]
-SCENE_SHARE = {"intro": .10, "problem": .14, "stats": .12, "architecture": .17, "features": .17,
-               "code": .15, "quickstart": .09, "outro": .06}
-WORDS_PER_SECOND = 2.4
+# "tour" expands into tour1..tourN (one scene per implementation-walkthrough stop)
+SCENE_PLAN = ["intro", "problem", "architecture", "flow", "tour", "features", "stats", "quickstart", "outro"]
+SCENE_SHARE = {"intro": .07, "problem": .11, "architecture": .12, "flow": .10, "tour": .30, "features": .10,
+               "stats": .06, "quickstart": .08, "outro": .06}
+WORDS_PER_SECOND = 2.3
+ENTRY_SYMBOLS = {"main", "run", "start", "serve", "app", "create_app", "createapp", "cli", "handle", "handler",
+                 "execute", "process", "generate", "build", "render", "init", "bootstrap", "setup", "listen",
+                 "dispatch", "route", "pipeline", "launch", "index"}
+
+
+def scene_ids(n_tour: int, has_flow: bool = True) -> list[str]:
+    out = []
+    for sid in SCENE_PLAN:
+        if sid == "tour":
+            out.extend(f"tour{i + 1}" for i in range(n_tour))
+        elif sid == "flow" and not has_flow:
+            continue
+        else:
+            out.append(sid)
+    return out
+
+
+SCENE_ORDER = scene_ids(3)
 
 
 @dataclass
@@ -72,6 +92,23 @@ class Highlight:
 
 
 @dataclass
+class TourStop:
+    """One stop of the implementation walkthrough: a real snippet plus what it does."""
+    title: str
+    file: str
+    symbol: str
+    start: int
+    end: int
+    code: str
+    language: str
+    explanation: str = ""
+    narration: str = ""
+    focus: list[list[int]] = field(default_factory=list)  # [[first, last], ...] 1-based lines within ``code``
+    linked: bool = False  # True when this stop is reached by a call/import from the previous stop
+    context: str = ""  # what the surrounding module does
+
+
+@dataclass
 class Scene:
     id: str
     title: str
@@ -97,6 +134,7 @@ class Narrative:
     scenes: list[Scene]
     generated_by: str = "heuristic"
     warnings: list[str] = field(default_factory=list)
+    tour: list[TourStop] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -138,7 +176,8 @@ def clean_md(text: str) -> str:
     text = re.sub(r"<[^>]+>", "", text)
     text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text)
     text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
-    text = re.sub(r"[*_`]{1,3}", "", text)
+    text = re.sub(r"\*{1,3}|`+", "", text)
+    text = re.sub(r"(?<![\w])_{1,2}(?=\w)|(?<=\w)_{1,2}(?![\w])", "", text)  # _emphasis_ but keep snake_case
     text = re.sub(r":[a-z_]+:", "", text)  # emoji shortcodes and rST roles (:class:)
     return re.sub(r"\s+", " ", text).strip()
 
@@ -233,7 +272,8 @@ def _describe_files(files: list[FileInfo]) -> str:
     ordered = sorted(files, key=lambda f: 0 if posixpath.basename(f.path) in package_docs else 1)
     for f in ordered:
         if f.doc and len(f.doc) > 12:
-            return clean_md(f.doc).rstrip(".:") + "."
+            d = re.sub(r"^[\w.-]+\s+[—–-]\s+", "", clean_md(f.doc))
+            return d[:1].upper() + d[1:].rstrip(".:") + "."
     names = []
     for f in files:
         for s in f.symbols:
@@ -284,15 +324,41 @@ def build_components(project: Project, limit: int = 7) -> list[Component]:
     return comps
 
 
+def _read_lines(project: Project, path: str) -> list[str]:
+    try:
+        return (Path(project.root) / path).read_text(errors="ignore").splitlines()
+    except OSError:
+        return []
+
+
+def extract_snippet(project: Project, f: FileInfo, s, max_lines: int = 22) -> Highlight | None:
+    lines = _read_lines(project, f.path)
+    if not lines:
+        return None
+    start = s.line - 1
+    while start > 0 and lines[start - 1].lstrip().startswith("@"):
+        start -= 1
+    end = min(s.end_line or start + max_lines, start + max_lines, len(lines))
+    snippet = lines[start:end]
+    indent = min((len(l) - len(l.lstrip()) for l in snippet if l.strip()), default=0)
+    code = "\n".join(l[indent:].expandtabs(4) for l in snippet).rstrip()
+    if (s.end_line or 0) > end:
+        code += "\n    ..." if f.language == "Python" else "\n  // ..."
+    label = f"{s.parent}.{s.name}" if s.parent else s.name
+    return Highlight(f.path, label, start + 1, end, code, f.language, s.doc)
+
+
+def _candidates(f: FileInfo) -> list:
+    return [s for s in f.symbols if s.kind in {"function", "method"} and s.end_line and s.exported
+            and (s.end_line - s.line) >= 2]
+
+
 def pick_highlight(project: Project, prefer: tuple[str, str] | None = None,
                    min_lines: int = 6, max_lines: int = 20) -> Highlight | None:
-    root = Path(project.root)
     candidates = []
     pref_file, pref_sym = prefer or ("", "")
     for rank, f in enumerate([f for f in project.ranked_files() if not is_aux(f.path)][:25] or project.ranked_files()[:25]):
-        for s in f.symbols:
-            if s.kind not in {"function", "method"} or not s.end_line or s.name.startswith("_"):
-                continue
+        for s in _candidates(f):
             length = s.end_line - s.line + 1
             score = (25 - rank) + (3 if s.doc else 0) - abs(length - 14) * 0.4
             score += 2 if s.kind == "function" else 0
@@ -301,10 +367,7 @@ def pick_highlight(project: Project, prefer: tuple[str, str] | None = None,
             candidates.append((score, f, s))
     if not candidates:  # fall back to the top of the best file
         for f in project.ranked_files()[:3]:
-            try:
-                lines = (root / f.path).read_text(errors="ignore").splitlines()
-            except OSError:
-                continue
+            lines = _read_lines(project, f.path)
             start = next((i for i, l in enumerate(lines) if l.strip() and not l.lstrip().startswith(("#", "//", "import", "from", "package", "use "))), 0)
             code = "\n".join(lines[start:start + max_lines]).rstrip()
             if code:
@@ -312,22 +375,200 @@ def pick_highlight(project: Project, prefer: tuple[str, str] | None = None,
         return None
     candidates.sort(key=lambda c: -c[0])
     _, f, s = candidates[0]
-    try:
-        lines = (root / f.path).read_text(errors="ignore").splitlines()
-    except OSError:
+    return extract_snippet(project, f, s, max_lines)
+
+
+GENERIC_NAMES = {"list", "get", "set", "add", "map", "open", "close", "read", "write", "format", "join", "split", "str",
+                 "int", "len", "dict", "type", "next", "iter", "init", "new", "call", "send", "find", "keys", "items",
+                 "values", "update", "copy", "pop", "push", "sort", "filter", "parse", "load", "save", "self", "this",
+                 "data", "name", "path", "args", "kwargs", "value", "result", "error", "err", "file", "line", "text"}
+
+
+def _best_symbol(f: FileInfo, referenced: set[str], prefer: str = ""):
+    cands = _candidates(f)
+    if not cands:
         return None
-    start = s.line - 1
-    while start > 0 and lines[start - 1].lstrip().startswith("@"):
-        start -= 1
-    end = min(s.end_line or start + max_lines, start + max_lines)
-    snippet = lines[start:end]
-    # dedent
-    indent = min((len(l) - len(l.lstrip()) for l in snippet if l.strip()), default=0)
-    code = "\n".join(l[indent:] for l in snippet).rstrip()
-    if (s.end_line or 0) > end:
-        code += "\n    ..." if f.language == "Python" else "\n  // ..."
-    label = f"{s.parent}.{s.name}" if s.parent else s.name
-    return Highlight(f.path, label, start + 1, end, code, f.language, s.doc)
+
+    def score(s):
+        length = s.end_line - s.line + 1
+        sc = 0.0
+        if prefer and s.name == prefer:
+            sc += 500
+        if s.name in referenced:
+            sc += 50
+        if s.name.lower().lstrip("_") in ENTRY_SYMBOLS:
+            sc += 20
+        sc += 8 if s.doc and len(s.doc.split()) >= 3 else 0
+        sc += 2 if s.kind == "function" else 0
+        sc -= abs(length - 14) * 0.3
+        sc -= 15 if length < 5 else 0
+        return sc
+    return max(cands, key=score)
+
+
+def _focus_ranges(code: str, next_name: str = "") -> list[list[int]]:
+    lines = code.splitlines()
+    n = len(lines)
+    if n == 0:
+        return []
+    sig_end = 1
+    for i, l in enumerate(lines[:4]):
+        if l.rstrip().endswith((":", "{", "=>", ") {")):
+            sig_end = i + 1
+            break
+    ranges = [[1, sig_end]]
+    call = [i + 1 for i, l in enumerate(lines) if next_name and re.search(rf"\b{re.escape(next_name)}\s*\(", l) and i + 1 > sig_end]
+    if call:
+        ranges.append([call[0], min(n, call[0] + 1)])
+    else:  # the densest block in the body
+        blocks, cur = [], []
+        for i, l in enumerate(lines[sig_end:], sig_end + 1):
+            if l.strip():
+                cur.append(i)
+            elif cur:
+                blocks.append(cur)
+                cur = []
+        if cur:
+            blocks.append(cur)
+        if blocks:
+            best = max(blocks, key=len)
+            ranges.append([best[0], min(best[-1], best[0] + 4)])
+    ret = [i + 1 for i, l in enumerate(lines) if re.match(r"\s*(return|yield|res\.|resolve\(|emit|print|console\.log)", l)]
+    if ret and ret[-1] > ranges[-1][1]:
+        ranges.append([ret[-1], ret[-1]])
+    return ranges
+
+
+def _symbol_phrase(label: str, kind_hint: str = "") -> str:
+    if "." in label:
+        parent, name = label.rsplit(".", 1)
+        return f"the {name} method of {parent}"
+    return f"the {label} function"
+
+
+def build_tour(project: Project, prefer: list[tuple[str, str]] | None = None, max_stops: int = 3) -> list[TourStop]:
+    """Follow the execution path from an entry point through the files it calls."""
+    files = {f.path: f for f in project.files}
+    core = [f for f in project.ranked_files() if not is_aux(f.path) and _candidates(f)]
+    if not core:
+        return []
+    picks: list[tuple[FileInfo, object]] = []
+    if prefer:
+        for path, sym in prefer:
+            f = files.get(path)
+            if f and _candidates(f):
+                s = _best_symbol(f, set(), prefer=sym.split(".")[-1].split("(")[0])
+                if s and all(p[0].path != f.path or p[1].name != s.name for p in picks):
+                    picks.append((f, s))
+            if len(picks) >= max_stops:
+                break
+    imports: dict[str, list[str]] = defaultdict(list)
+    for a, b in project.module_graph:
+        imports[a].append(b)
+    linked_flags: dict[int, bool] = {}
+    if not picks:
+        start = None
+        for ep in project.entry_points:  # entry file, or the first file it re-exports with real code
+            queue, seen = [ep], set()
+            while queue and start is None:
+                cur = queue.pop(0)
+                if cur in seen or cur not in files or is_aux(cur):
+                    continue
+                seen.add(cur)
+                if _candidates(files[cur]):
+                    start = files[cur]
+                    break
+                queue.extend(imports.get(cur, []))
+            if start:
+                break
+        start = start or core[0]
+        picks.append((start, _best_symbol(start, set())))
+        while len(picks) < max_stops:
+            cur_f, cur_s = picks[-1]
+            snippet = extract_snippet(project, cur_f, cur_s)
+            idents = set(re.findall(r"[A-Za-z_]\w*", snippet.code if snippet else ""))
+            file_idents = set(re.findall(r"[A-Za-z_]\w*", "\n".join(_read_lines(project, cur_f.path)))) - GENERIC_NAMES
+            visited = {f.path for f, _ in picks}
+            options = []
+            for tgt in imports.get(cur_f.path, []):
+                tf = files.get(tgt)
+                if not tf or tgt in visited or not _candidates(tf) or is_aux(tgt):
+                    continue
+                meaningful = idents - GENERIC_NAMES
+                hit = any(s.name in meaningful for s in _candidates(tf)) or \
+                    any(s.name in meaningful for s in tf.symbols if s.kind in {"class", "struct"})
+                file_hit = any(s.name in file_idents for s in _candidates(tf))
+                options.append(((100 if hit else 40 if file_hit else 0) + tf.score, tf))
+            if not options:  # broken chain: continue with the most important unvisited file
+                options = [(f.score, f) for f in core if f.path not in visited]
+            if not options:
+                break
+            best_score, nf = max(options, key=lambda o: o[0])
+            linked_flags[len(picks)] = best_score >= 40 + nf.score - 1e-6 and nf.path in imports.get(cur_f.path, [])
+            referenced = (idents - GENERIC_NAMES) | {x for x in file_idents if len(x) > 5}
+            for cls in (s for s in nf.symbols if s.kind in {"class", "struct"} and s.name in idents):
+                referenced |= {m.name for m in nf.symbols if m.parent == cls.name}
+            picks.append((nf, _best_symbol(nf, referenced)))
+
+    stops: list[TourStop] = []
+    for i, (f, s) in enumerate(picks):
+        snip = extract_snippet(project, f, s)
+        if not snip:
+            continue
+        nxt = picks[i + 1][1].name if i + 1 < len(picks) else ""
+        action = describe_action(s.doc) if s.doc and len(s.doc.split()) >= 3 else ""
+        stops.append(TourStop(
+            title=snip.symbol, file=f.path, symbol=snip.symbol, start=snip.start, end=snip.end, code=snip.code,
+            language=f.language, explanation=(action[:1].upper() + action[1:] + ".") if action else "",
+            focus=_focus_ranges(snip.code, nxt), linked=linked_flags.get(i, bool(prefer) and i > 0),
+            context=_describe_files([f])))
+    _tour_narration(project, stops)
+    return stops
+
+
+def _internal_calls(project: Project, st: TourStop) -> list[str]:
+    kinds = {}
+    for f in project.files:
+        for s in f.symbols:
+            if s.kind in {"function", "method", "class"} and len(s.name) > 2 and s.name not in GENERIC_NAMES:
+                kinds.setdefault(s.name, s.kind)
+    own = st.symbol.split(".")[-1]
+    funcs, classes = [], []
+    body = "\n".join(st.code.splitlines()[1:])
+    for m in re.finditer(r"(?<![.\w])([A-Za-z_]\w*)\s*\(|(?:self|this)\.([A-Za-z_]\w*)\s*\(", body):
+        name = m.group(1) or m.group(2)
+        if name in kinds and name != own and name not in funcs + classes:
+            (classes if kinds[name] == "class" else funcs).append(name)
+    return (funcs + classes)[:3]
+
+
+def _tour_narration(project: Project, stops: list[TourStop]) -> None:
+    for i, st in enumerate(stops):
+        phrase = _symbol_phrase(st.symbol)
+        fname = posixpath.basename(st.file)
+        action = lower_first(st.explanation.rstrip(".")) if st.explanation else ""
+        if not action:
+            calls = _internal_calls(project, st)
+            if calls:
+                action = f"calls {join_list(calls)}"
+            else:
+                fi = project.file(st.file)
+                mod = re.split(r"[:—–(]", clean_md(fi.doc))[0].strip() if fi and fi.doc else ""
+                action = f"is part of the module that {describe_action(mod)}" if mod else "does the core work"
+        if i == 0:
+            text = f"The implementation starts in {fname}, where {phrase} {action}."
+        elif i == len(stops) - 1:
+            text = f"Finally, {phrase} in {fname} {action}." if st.linked else \
+                f"Finally, let's look at {phrase} in {fname}, which {action}."
+        elif st.linked:
+            text = f"From there, control moves to {phrase} in {fname}, which {action}."
+        else:
+            text = f"Next, let's look at {phrase} in {fname}, which {action}."
+        if i + 1 < len(stops) and re.search(rf"\b{re.escape(stops[i + 1].symbol.split('.')[-1])}\s*\(", st.code):
+            text += f" It hands off to {stops[i + 1].symbol.split('.')[-1]} next."
+        st.narration = text
+        if not st.explanation:
+            st.explanation = action[:1].upper() + action[1:] + "."
 
 
 # =============================================================================
@@ -433,8 +674,12 @@ def _sentence(text: str, max_words: int) -> str:
     return result
 
 
-def word_budget(scene_id: str, duration: float) -> int:
-    return max(8, int(duration * SCENE_SHARE[scene_id] * WORDS_PER_SECOND))
+def word_budget(scene_id: str, duration: float, n_tour: int = 3) -> int:
+    if scene_id.startswith("tour"):
+        share = SCENE_SHARE["tour"] / max(1, n_tour)
+    else:
+        share = SCENE_SHARE.get(scene_id, 0.08)
+    return max(10, int(duration * share * WORDS_PER_SECOND))
 
 
 def heuristic_narrative(project: Project, duration: float = 60) -> Narrative:
@@ -472,20 +717,8 @@ def heuristic_narrative(project: Project, duration: float = 60) -> Narrative:
         n = sum(1 for f in project.files if f.is_test)
         feats.append(Feature("Tested", f"{n} test file{'s' if n != 1 else ''} in the repository."))
 
-    flow = []
-    by_name = {c.name: c for c in components}
-    if components:
-        start = next((c for c in components if any(p in project.entry_points for p in c.files)), components[0])
-        seen = {start.name}
-        flow.append(f"{start.name}: {start.responsibility}".rstrip(": "))
-        frontier = list(start.depends_on)
-        while frontier and len(flow) < 5:
-            n = frontier.pop(0)
-            if n in seen or n not in by_name:
-                continue
-            seen.add(n)
-            flow.append(f"{n}: {by_name[n].responsibility}".rstrip(": "))
-            frontier.extend(by_name[n].depends_on)
+    tour = build_tour(project)
+    flow = heuristic_flow(project, components, tour)
 
     steps, usage = heuristic_getting_started(project, sections)
     file_summaries = {}
@@ -512,6 +745,7 @@ def heuristic_narrative(project: Project, duration: float = 60) -> Narrative:
         audience=f"Developers working with {lang}" + (f" and {project.runtime_frameworks()[0]}" if project.runtime_frameworks() else ""),
         features=feats[:6], components=components, data_flow=flow, tech_stack=_stack(project),
         getting_started=steps, usage=usage, file_summaries=file_summaries, highlight=highlight, scenes=[],
+        tour=tour,
     )
     narr.scenes = heuristic_scenes(project, narr, duration)
     return narr
@@ -529,36 +763,137 @@ def _split_feature(text: str) -> tuple[str, str]:
     return " ".join(words[:5]).rstrip(",.;") + "…", text
 
 
+def heuristic_flow(project: Project, components: list[Component], tour: list[TourStop]) -> list[str]:
+    """Plain-English steps describing how control moves through the code."""
+    flow: list[str] = []
+    has_chain = sum(1 for c in components if c.depends_on) >= 1 and len(components) >= 2
+    if len(tour) >= 2 and not has_chain:
+        for st in tour:
+            act = lower_first(st.explanation.rstrip(".")) or "does its part"
+            flow.append(f"{st.symbol} — {act}")
+        return flow
+    by_name = {c.name: c for c in components}
+    if components:
+        first_file = tour[0].file if tour else ""
+        start = next((c for c in components if first_file in c.files), None) or \
+            next((c for c in components if any(p in project.entry_points for p in c.files)), None) or \
+            max(components, key=lambda c: len(c.depends_on))
+        order, seen, frontier = [start], {start.name}, list(start.depends_on)
+        while frontier and len(order) < 5:
+            nm = frontier.pop(0)
+            if nm in seen or nm not in by_name:
+                continue
+            seen.add(nm)
+            order.append(by_name[nm])
+            frontier.extend(by_name[nm].depends_on)
+        for c in order:
+            flow.append(f"{c.name} — {describe_action(c.responsibility.rstrip('.'))}" if c.responsibility else c.name)
+    return flow
+
+
+def _norm_txt(t: str) -> str:
+    return re.sub(r"\W+", " ", t.lower()).strip()
+
+
+def _problem_text(n: Narrative) -> str:
+    tag = _norm_txt(n.tagline)
+    for cand in (n.problem, n.summary):
+        c = _norm_txt(cand or "")
+        if c and not (c.startswith(tag) and len(c) < len(tag) + 40):
+            return cand
+    feats = [lower_first(f.title.rstrip("…")) for f in n.features[:3]]
+    base = n.summary or n.tagline
+    return f"{base.rstrip('.')}. It gives developers {join_list(feats)}." if feats else base
+
+
+def _features_text(n: Narrative) -> str:
+    comp_names = {c.name for c in n.components}
+    if n.features and all(f.title in comp_names or f.title == "Tested" for f in n.features):
+        parts = [f"{f.title} {describe_action(f.description.rstrip('.'))}" for f in n.features[:3]
+                 if f.description and not f.description.startswith("Defines ")]
+        if parts:
+            return "Each part has a focused job: " + "; ".join(parts) + "."
+        return f"These are the parts you will work with most: {join_list([f.title for f in n.features[:4]])}."
+    feats = [lower_first(f.title.rstrip("…")) for f in n.features[:4]]
+    return f"Its key features are {join_list(feats)}." if feats else "Here is what it can do."
+
+
+def _flow_text(flow: list[str]) -> str:
+    names = [re.split(r" — |: ", f, maxsplit=1)[0].strip() for f in flow[:5]]
+    if len(names) >= 2:
+        first = flow[0].split(" — ", 1)
+        lead = f" {names[0]} {first[1].rstrip('.')}." if len(first) == 2 else ""
+        return f"Work starts in {names[0]}, then flows through {join_list(names[1:])}.{lead}"
+    return sequence(flow)
+
+
+def _command_action(cmd: str) -> str:
+    c = cmd.strip().splitlines()[0].lower() if cmd.strip() else ""
+    rules = [("git clone", "clone the repository"), ("pip install", "install the dependencies"),
+             ("npm install", "install the dependencies"), ("yarn", "install the dependencies"),
+             ("pnpm install", "install the dependencies"), ("poetry install", "install the dependencies"),
+             ("bundle install", "install the dependencies"), ("go build", "build the project"),
+             ("cargo build", "build the project"), ("mvn", "build the project"), ("gradle", "build the project"),
+             ("pytest", "run the tests"), ("npm test", "run the tests"), ("go test", "run the tests"),
+             ("cargo test", "run the tests"), ("npm run dev", "start the development server"),
+             ("npm start", "start the app"), ("npm run start", "start the app"), ("docker", "run it with Docker"),
+             ("make", "run the make targets"), ("cargo run", "run the app"), ("go run", "run the app")]
+    for key, phrase in rules:
+        if c.startswith(key) or f" {key}" in c:
+            return phrase
+    if c.startswith(("python", "node", "npx", "./")):
+        return "run the app"
+    return ""
+
+
+SCENE_TITLES = {"intro": "", "problem": "What it is", "architecture": "Architecture", "flow": "How it works",
+                "features": "Key features", "stats": "By the numbers", "quickstart": "Get started", "outro": ""}
+
+
 def heuristic_scenes(project: Project, n: Narrative, duration: float) -> list[Scene]:
     langs = list(project.languages.items())
-    lang_text = _join([l for l, _ in langs[:3]]) or "code"
+    total = sum(project.languages.values()) or 1
+    main_langs = [l for l, v in langs if v / total >= 0.1][:2] or [project.primary_language]
     runtime_fw = [fw for fw in project.runtime_frameworks() if fw not in {"TypeScript", "pytest", "Jest", "Vitest", "Mocha"}]
-    comps = [c.name for c in n.components[:4]]
-    feats = [f.title.rstrip("…") for f in n.features[:4]]
-    hl = n.highlight
+    comps = n.components[:4]
+    ids = scene_ids(len(n.tour), len(n.data_flow) >= 2)
+    arch = ""
+    if comps:
+        arch = (f"Under the hood, the code is organized into {len(n.components)} main parts: "
+                f"{join_list([c.name for c in comps])}. ")
+        lead = comps[0]
+        if lead.responsibility:
+            arch += f"The {lead.name} module {describe_action(lead.responsibility.rstrip('.'))}."
+    feats = [lower_first(f.title.rstrip("…")) for f in n.features[:4]]
+    steps = n.getting_started
+    qs = "Getting started takes just a few commands."
+    if steps:
+        actions: list[str] = []
+        for st in steps:
+            a_ = _command_action(st.command) or lower_first(st.title)
+            if len(a_.split()) > 1 and a_ not in actions:
+                actions.append(a_)
+        qs = f"To get started, {join_list(actions[:4])}. The commands are shown on screen."
     texts = {
-        "intro": f"Meet {n.name}. {n.tagline}.",
-        "problem": n.problem,
-        "stats": (f"The codebase spans {len(project.source_files())} source files and about "
-                  f"{_round(project.total_lines)} lines of {lang_text}"
-                  + (f", built with {_join(runtime_fw[:2])}" if runtime_fw else "") + "."),
-        "architecture": ("Its main building blocks are " + _join(comps) + ". "
-                         + (n.components[0].name + " " + _lower_first(n.components[0].responsibility) if n.components else "")),
-        "features": ("Highlights include " + _join(feats) + ". "
-                     + (f"{n.features[0].title.rstrip('…')}: {n.features[0].description}" if n.features and n.features[0].description else "")
-                     ) if feats else "Here is what it can do.",
-        "code": (f"Here is {hl.symbol} from {posixpath.basename(hl.file)}. {hl.explanation}" if hl else
-                 "Here is a look at the code."),
-        "quickstart": (f"Getting started takes {len(n.getting_started)} short steps, starting with "
-                       f"{n.getting_started[0].title.lower()}." if n.getting_started else "Getting started takes just a few commands."),
-        "outro": f"That's {n.name}. Read the docs and try it today.",
+        "intro": intro_sentence(n.name, n.tagline),
+        "problem": _problem_text(n),
+        "architecture": arch or "Here is how the code is organized.",
+        "flow": _flow_text(n.data_flow),
+        "features": _features_text(n),
+        "stats": (f"The repository has {len(project.source_files())} source files and {round_number(project.total_lines)} "
+                  f"lines of code, mostly {join_list(main_langs)}"
+                  + (f", built on {join_list(runtime_fw[:2])}" if runtime_fw else "") + "."),
+        "quickstart": qs,
+        "outro": f"That was {n.name}. The full documentation and slide deck were generated alongside this video.",
     }
-    titles = {"intro": n.name, "problem": "Why it exists", "stats": "By the numbers",
-              "architecture": "Architecture", "features": "Key features", "code": "Under the hood",
-              "quickstart": "Get started", "outro": n.name}
     scenes = []
-    for sid in SCENE_ORDER:
-        scenes.append(Scene(sid, titles[sid], _sentence(clean_md(texts[sid]), word_budget(sid, duration))))
+    for sid in ids:
+        if sid.startswith("tour"):
+            st = n.tour[int(sid[4:]) - 1]
+            text, title = st.narration, f"Step {sid[4:]} · {st.symbol}"
+        else:
+            text, title = texts[sid], SCENE_TITLES.get(sid) or n.name
+        scenes.append(Scene(sid, title, _sentence(clean_md(text), int(word_budget(sid, duration, len(n.tour)) * 1.35))))
     return scenes
 
 
@@ -648,10 +983,19 @@ Return JSON with exactly these keys:
   "getting_started": [{{"title": "...", "command": "shell command(s) that really exist for this repo"}}], // 2-5
   "usage": [{{"title": "...", "code": "...", "language": "bash|python|..."}}], // 0-3 realistic examples
   "highlight": {{"file": "path of the single most illustrative file", "symbol": "function or method name in it", "explanation": "one sentence"}},
+  "tour": [  // exactly 3 stops that follow the real execution path, e.g. entry point -> core logic -> the work it delegates to
+    {{"file": "path from the candidate list", "symbol": "a function/method name from the candidate list",
+      "explanation": "1-2 sentences on what this code does and why it matters (shown on screen)",
+      "narration": "spoken walkthrough of this stop, max {tour_words} words, mention what it hands off to next"}}
+  ],
   "narration": {{{narration_spec}}}
 }}
-Narration lines are spoken aloud by a text-to-speech voice: plain sentences, no markdown, no code symbols,
-no URLs, spell out abbreviations if awkward. Respect each word limit strictly."""
+Narration lines are spoken aloud by a text-to-speech voice: clear, friendly, natural English sentences, like a
+senior engineer giving a demo. No markdown, no code symbols, no URLs, no file extensions read awkwardly; say
+"the run function in the pipeline module" rather than "pipeline.py run()". Respect each word limit.
+
+## Candidate functions for the tour (file: symbol, line count)
+{candidates}"""
 
 
 def llm_narrative(project: Project, llm: LLM, duration: float = 60, max_files: int = 60,
@@ -677,14 +1021,21 @@ def llm_narrative(project: Project, llm: LLM, duration: float = 60, max_files: i
                     summaries[path] = info
             say(f"Summarized batch {i + 1}/{len(batches)}")
 
-    spec = ", ".join(f'"{sid}": "max {word_budget(sid, duration)} words"' for sid in SCENE_ORDER)
+    spec = ", ".join(f'"{sid}": "max {word_budget(sid, duration)} words"'
+                     for sid in scene_ids(0, True))
+    cands = []
+    for f in [f for f in project.ranked_files() if not is_aux(f.path)][:30]:
+        for sym in _candidates(f)[:8]:
+            label = f"{sym.parent}.{sym.name}" if sym.parent else sym.name
+            cands.append(f"- {f.path}: {label} ({sym.end_line - sym.line + 1} lines)")
     summ_txt = "\n".join(f"- {p}: {i.get('summary', '')} (symbols: {', '.join(i.get('key_symbols', [])[:6])})"
                          for p, i in summaries.items())
     say("Synthesizing the project story")
     try:
         data = llm.complete_json(SYSTEM, REDUCE_PROMPT.format(
             name=project.name, duration=duration, digest=project_digest(project),
-            summaries=summ_txt or "(none)", narration_spec=spec), max_tokens=8000)
+            summaries=summ_txt or "(none)", narration_spec=spec, candidates="\n".join(cands[:150]) or "(none)",
+            tour_words=word_budget("tour1", duration)), max_tokens=8000)
     except (LLMError, ValueError) as e:
         base.warnings.append(f"LLM synthesis failed, using heuristic content: {e}")
         for p, i in summaries.items():
@@ -752,12 +1103,22 @@ def merge(project: Project, base: Narrative, d: dict, summaries: dict, label: st
         if h:
             h.explanation = _str(hl.get("explanation"), h.explanation)
             n.highlight = h
+    tour_spec = [t for t in d.get("tour") or [] if isinstance(t, dict) and t.get("file") in known]
+    if tour_spec:
+        stops = build_tour(project, prefer=[(t["file"], _str(t.get("symbol"))) for t in tour_spec])
+        by_file = {t["file"]: t for t in tour_spec}
+        for st in stops:
+            spec_ = by_file.get(st.file, {})
+            st.explanation = _str(spec_.get("explanation"), st.explanation)
+            st.narration = _str(spec_.get("narration"), st.narration)
+        if stops:
+            n.tour = stops
     n.scenes = heuristic_scenes(project, n, duration)
     narration = d.get("narration") or {}
     for s in n.scenes:
         t = _str(narration.get(s.id)) if isinstance(narration, dict) else ""
         if t:
-            s.narration = _sentence(clean_md(t), int(word_budget(s.id, duration) * 1.2))
+            s.narration = _sentence(clean_md(t), int(word_budget(s.id, duration, len(n.tour)) * 1.3))
     return n
 
 

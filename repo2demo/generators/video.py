@@ -13,6 +13,7 @@ import posixpath
 import shutil
 import subprocess
 import textwrap
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -30,8 +31,13 @@ from . import theme, tts
 
 log = logging.getLogger(__name__)
 
-MIN_SCENE = {"intro": 4.5, "problem": 6.0, "stats": 6.5, "architecture": 8.0, "features": 7.5,
-             "code": 8.0, "quickstart": 5.5, "outro": 4.0}
+MIN_SCENE = {"intro": 3.5, "problem": 4.5, "architecture": 5.5, "flow": 4.5, "tour": 6.0, "features": 4.5,
+             "stats": 3.5, "quickstart": 4.0, "outro": 3.0}
+TRIM_PRIORITY = ["features", "stats", "problem", "quickstart", "architecture", "flow", "intro", "outro"]
+
+
+def min_scene(sid: str) -> float:
+    return MIN_SCENE["tour"] if sid.startswith("tour") else MIN_SCENE.get(sid, 4.0)
 
 
 # =============================================================================
@@ -120,7 +126,7 @@ class Renderer:
         self.captions = captions
         self.bg = self._gradient()
         self.orbs = self._orbs()
-        self.code_tokens = self._code_tokens()
+        self.tour_tokens = [self._tokens(st.code, st.language) for st in n.tour]
 
     # ---- static assets ----------------------------------------------------
     def _gradient(self) -> np.ndarray:
@@ -141,29 +147,25 @@ class Renderer:
             orbs.append((Image.new("RGB", (size, size), theme.hex_to_rgb(color)), mask))
         return orbs
 
-    def _code_tokens(self) -> list[list[tuple[str, tuple[int, int, int]]]]:
-        h = self.n.highlight
-        if not h:
-            return []
-        name = {"C#": "csharp", "C++": "cpp", "Shell": "bash", "Robot Framework": "robotframework"}.get(h.language, h.language.lower())
+    def _tokens(self, code: str, language: str) -> list[list[tuple[str, tuple[int, int, int]]]]:
+        name = {"C#": "csharp", "C++": "cpp", "Shell": "bash", "Robot Framework": "robotframework"}.get(language, language.lower())
         try:
             lexer = get_lexer_by_name(name)
         except ClassNotFound:
             lexer = TextLexer()
         style = get_style_by_name("monokai")
         lines: list[list[tuple[str, tuple[int, int, int]]]] = [[]]
-        for ttype, value in lex(h.code.expandtabs(4), lexer):
+        for ttype, value in lex(code.expandtabs(4), lexer):
             st = style.style_for_token(ttype)
             col = theme.hex_to_rgb("#" + st["color"]) if st["color"] else (248, 248, 242)
-            parts = value.split("\n")
-            for j, part in enumerate(parts):
+            for j, part in enumerate(value.split("\n")):
                 if j:
                     lines.append([])
                 if part:
                     lines[-1].append((part, col))
         while lines and not lines[-1]:
             lines.pop()
-        return lines[:22]
+        return lines[:24]
 
     # ---- primitives --------------------------------------------------------
     def S(self, v: float) -> int:
@@ -185,14 +187,19 @@ class Renderer:
                             outline=lerp_color(theme.BG, outline, a) if outline else None, width=self.S(width) or 1)
 
     # ---- frame -------------------------------------------------------------
-    def frame(self, ts: TimedScene, t: float, global_t: float, total: float) -> Image.Image:
+    def frame(self, ts: TimedScene, t: float, global_t: float, total: float, still: bool = False) -> Image.Image:
         img = Image.fromarray(self.bg.copy())
         sid = ts.scene.id
+        self.still = still
         if sid in {"intro", "outro"}:
             self._paste_orbs(img, global_t)
         d = ImageDraw.Draw(img)
-        getattr(self, f"scene_{sid}")(d, img, ts.scene, t, ts.duration)
-        # progress bar
+        if sid.startswith("tour"):
+            self.scene_tour(d, img, ts.scene, t, ts.duration, int(sid[4:]) - 1)
+        else:
+            getattr(self, f"scene_{sid}")(d, img, ts.scene, t, ts.duration)
+        if still:
+            return img
         d.rectangle((0, 0, int(self.W * global_t / total), self.S(4)), fill=theme.hex_to_rgb(theme.ACCENT))
         if self.captions and sid not in {"intro", "outro"}:
             img = self._caption(img, ts, t)
@@ -351,6 +358,11 @@ class Renderer:
                         end = (p1[0] + (p2[0] - p1[0]) * edge_t, p1[1] + (p2[1] - p1[1]) * edge_t)
                         d.line((self.S(p1[0]), self.S(p1[1]), self.S(end[0]), self.S(end[1])),
                                fill=lerp_color(theme.BG, theme.MUTED, 0.7), width=max(1, self.S(3)))
+                        if edge_t >= 1 and not getattr(self, "still", False):  # data packets travelling along the edge
+                            f_ = (t * 0.6 + (zlib.crc32((c.name + dep).encode()) % 100) / 100) % 1.0
+                            px, py = p1[0] + (p2[0] - p1[0]) * f_, p1[1] + (p2[1] - p1[1]) * f_
+                            d.ellipse((self.S(px - 5), self.S(py - 5), self.S(px + 5), self.S(py + 5)),
+                                      fill=theme.hex_to_rgb(theme.ACCENT))
         for i, c in enumerate(comps):
             a = ease_out((t - 0.4 - i * step) / 0.5)
             if a <= 0:
@@ -401,54 +413,183 @@ class Renderer:
             for j, line in enumerate(wrap(d, f.description, font, self.S(cw - 56))[:nlines]):
                 self.text(d, (x + 30, y + 64 + j * 25), line, 18, theme.MUTED, a)
 
-    def scene_code(self, d, img, sc: Scene, t, dur):
-        h = self.n.highlight
+    def scene_flow(self, d, img, sc: Scene, t, dur):
         self.header(d, sc.title, t)
-        if not h:
+        steps = self.n.data_flow[:5]
+        k = len(steps)
+        if not k:
             return
-        a = ease_out((t - 0.2) / 0.5)
-        x0, y0, x1, y1 = 100, 140, 1180, 640
+        gap = 46
+        bw = (1080 - gap * (k - 1)) / k
+        y0, bh = 210, 300
+        travel = ease_in_out((t - 0.6) / max(1.0, dur * 0.7))  # 0..1 across all boxes
+        pos = travel * (k - 1)
+        for i, step in enumerate(steps):
+            x0 = 100 + i * (bw + gap)
+            a = ease_out((t - 0.3 - i * 0.2) / 0.5)
+            lit = pos >= i - 0.05
+            col = theme.PALETTE[i % len(theme.PALETTE)]
+            self.panel(d, (x0, y0, x0 + bw, y0 + bh), outline=col if lit else "#2A3358", a=a, width=3 if lit else 2)
+            cx, cy = x0 + 34, y0 + 36
+            d.ellipse((self.S(cx - 18), self.S(cy - 18), self.S(cx + 18), self.S(cy + 18)),
+                      fill=lerp_color(theme.BG, col if lit else "#2A3358", a))
+            self.text(d, (cx, cy), str(i + 1), 20, theme.BG if lit else theme.TEXT, a, "bold", "mm")
+            name, _, desc = step.partition(" — ")
+            if not desc:
+                name, desc = (step.split(":", 1) + [""])[:2] if ":" in step[:40] else ("", step)
+            y = y0 + 72
+            if name:
+                for line in wrap(d, name.strip(), self.f.get("bold", 22), self.S(bw - 40))[:2]:
+                    self.text(d, (x0 + 20, y), line, 22, col if lit else theme.TEXT, a, "bold")
+                    y += 30
+                y += 6
+            for line in wrap(d, desc.strip(), self.f.get("sans", 17), self.S(bw - 40))[: 6 if name else 8]:
+                self.text(d, (x0 + 20, y), line, 17, theme.MUTED if not lit else theme.TEXT, a * (0.75 if not lit else 1))
+                y += 24
+            if i < k - 1:
+                ax = x0 + bw + 6
+                ay = y0 + bh / 2
+                d.line((self.S(ax), self.S(ay), self.S(ax + gap - 12), self.S(ay)),
+                       fill=lerp_color(theme.BG, theme.MUTED, a), width=max(1, self.S(3)))
+                d.polygon([(self.S(ax + gap - 12), self.S(ay - 7)), (self.S(ax + gap - 4), self.S(ay)),
+                           (self.S(ax + gap - 12), self.S(ay + 7))], fill=lerp_color(theme.BG, theme.MUTED, a))
+        if 0 < travel < 1 and not getattr(self, "still", False):  # travelling pulse
+            i = min(k - 2, int(pos)) if k > 1 else 0
+            frac = pos - i
+            x = 100 + i * (bw + gap) + bw / 2 + frac * (bw + gap)
+            y = y0 + bh + 34
+            r = 9 + 3 * math.sin(t * 10)
+            d.ellipse((self.S(x - r), self.S(y - r), self.S(x + r), self.S(y + r)), fill=theme.hex_to_rgb(theme.ACCENT))
+            d.line((self.S(100 + bw / 2), self.S(y), self.S(x), self.S(y)), fill=lerp_color(theme.BG, theme.ACCENT, .5),
+                   width=max(1, self.S(3)))
+
+    def scene_tour(self, d, img, sc: Scene, t, dur, idx: int):
+        stops = self.n.tour
+        if idx >= len(stops):
+            return
+        st = stops[idx]
+        still = getattr(self, "still", False)
+        self.header(d, f"How it's built · step {idx + 1} of {len(stops)}", t)
+        # breadcrumb of the whole walkthrough
+        x = 100
+        for j, other in enumerate(stops):
+            label = other.symbol.split(".")[-1]
+            fnt = self.f.get("mono", 15)
+            w = d.textlength(label, font=fnt) / self.s + 28
+            on = j == idx
+            col = theme.ACCENT if on else (theme.ACCENT_2 if j < idx else "#3A4470")
+            self.panel(d, (x, 118, x + w, 146), fill=theme.SURFACE if on else theme.BG_2, outline=col, radius=14,
+                       a=ease_out(t / 0.5))
+            self.text(d, (x + w / 2, 132), label, 15, theme.TEXT if on else theme.MUTED, 1, "mono", "mm")
+            x += w + 10
+            if j < len(stops) - 1:
+                self.text(d, (x + 2, 132), "→", 16, theme.MUTED, 1, "sans", "lm")
+                x += 26
+        # code panel
+        a = ease_out((t - 0.15) / 0.4)
+        x0, y0, x1, y1 = 70, 166, 808, 660
         self.panel(d, (x0, y0, x1, y1), fill="#0A0E1A", outline="#2A3358", a=a, radius=14)
-        d.rounded_rectangle((self.S(x0), self.S(y0), self.S(x1), self.S(y0 + 44)), radius=self.S(14),
+        d.rounded_rectangle((self.S(x0), self.S(y0), self.S(x1), self.S(y0 + 40)), radius=self.S(14),
                             fill=lerp_color(theme.BG, "#141A2E", a))
         for i, col in enumerate(("#FF5F57", "#FEBC2E", "#28C840")):
-            cx = x0 + 26 + i * 22
-            d.ellipse((self.S(cx - 7), self.S(y0 + 15), self.S(cx + 7), self.S(y0 + 29)), fill=lerp_color(theme.BG, col, a))
-        self.text(d, (x0 + 110, y0 + 22), f"{h.file}  ·  {h.symbol}", 17, theme.MUTED, a, "mono", "lm")
-        lines = self.code_tokens
+            cx = x0 + 24 + i * 20
+            d.ellipse((self.S(cx - 6), self.S(y0 + 14), self.S(cx + 6), self.S(y0 + 26)), fill=lerp_color(theme.BG, col, a))
+        self.text(d, (x0 + 98, y0 + 20), fit(d, st.file, self.f.get("mono", 15), self.S(600)), 15, theme.MUTED, a, "mono", "lm")
+        lines = self.tour_tokens[idx] if idx < len(self.tour_tokens) else []
         n = len(lines) or 1
-        size = 20 if n <= 14 else 17 if n <= 18 else 15
-        lh = size * 1.45
+        size = 17 if n <= 16 else 15 if n <= 20 else 13
+        lh = size * 1.5
         font = self.f.get("mono", size)
+        type_end = max(1.2, dur * 0.32)
         total_chars = sum(len(tok) for line in lines for tok, _ in line) + n
-        typed = int(total_chars * ease_in_out((t - 0.6) / max(1.0, dur * 0.55)))
+        typed = total_chars if still else int(total_chars * ease_out((t - 0.4) / type_end))
+        # which focus range is active
+        focus = st.focus or []
+        active = None
+        if focus and (still or t > 0.4 + type_end):
+            if still:
+                active = focus[0]
+            else:
+                span = max(0.5, dur - (0.4 + type_end) - 0.4)
+                k = min(len(focus) - 1, int((t - 0.4 - type_end) / span * len(focus)))
+                active = focus[k]
+        code_x = self.S(x0 + 62)
+        max_w = self.S(x1 - x0 - 80)
         count = 0
         cursor = None
-        max_w = self.S(x1 - x0 - 110)
         for li, line in enumerate(lines):
-            y = y0 + 64 + li * lh
-            if y > y1 - 20:
+            y = y0 + 56 + li * lh
+            if y > y1 - 18:
                 break
-            self.text(d, (x0 + 50, y), str(h.start + li), size, "#4B5578", a, "mono", "ra")
-            x = self.S(x0 + 72)
+            if still:
+                in_focus = any(r[0] <= li + 1 <= r[1] for r in focus)
+                dim = 1.0
+            else:
+                in_focus = active is not None and active[0] <= li + 1 <= active[1]
+                dim = 1.0 if active is None or in_focus else 0.38
+            if in_focus:
+                d.rectangle((self.S(x0 + 4), self.S(y - 3), self.S(x1 - 4), self.S(y + lh - 3)),
+                            fill=lerp_color("#0A0E1A", theme.ACCENT_2, 0.22))
+                d.rectangle((self.S(x0 + 4), self.S(y - 3), self.S(x0 + 8), self.S(y + lh - 3)),
+                            fill=theme.hex_to_rgb(theme.ACCENT))
+            self.text(d, (x0 + 46, y), str(st.start + li), size, "#4B5578", a, "mono", "ra")
+            xx = code_x
             for tok, col in line:
                 if count >= typed:
                     break
-                visible = tok[: max(0, typed - count)]
+                vis = tok[: max(0, typed - count)]
                 count += len(tok)
-                if x - self.S(x0 + 72) + d.textlength(visible, font=font) > max_w:
-                    visible = visible[: max(0, int(len(visible) * 0.6))]
-                d.text((x, self.S(y)), visible, font=font, fill=col)
-                x += int(d.textlength(visible, font=font))
-                if count >= typed:
-                    cursor = (x, self.S(y))
+                room = max_w - (xx - code_x)
+                if room <= 0:
+                    continue
+                if d.textlength(vis, font=font) > room:
+                    vis = fit(d, vis, font, room)
+                d.text((xx, self.S(y)), vis, font=font, fill=lerp_color("#0A0E1A", col, dim * a))
+                xx += int(d.textlength(vis, font=font))
+                if count >= typed and cursor is None:
+                    cursor = (xx, self.S(y))
             count += 1
             if count >= typed and cursor is None:
-                cursor = (x, self.S(y))
-                break
-        if cursor and int(t * 2.5) % 2 == 0:
-            d.rectangle((cursor[0] + 2, cursor[1], cursor[0] + self.S(10), cursor[1] + self.S(size * 1.1)),
+                cursor = (xx, self.S(y))
+        if cursor and not still and typed < total_chars and int(t * 3) % 2 == 0:
+            d.rectangle((cursor[0] + 2, cursor[1], cursor[0] + self.S(9), cursor[1] + self.S(size * 1.15)),
                         fill=theme.hex_to_rgb(theme.ACCENT))
+        # explanation card
+        ca = ease_out((t - 0.6) / 0.6) if not still else 1
+        cx0, cx1 = 832, 1210
+        self.panel(d, (cx0, y0, cx1, y1), a=ca, radius=14)
+        d.rounded_rectangle((self.S(cx0), self.S(y0), self.S(cx0 + 8), self.S(y1)), radius=self.S(4),
+                            fill=lerp_color(theme.BG, theme.ACCENT, ca))
+        self.text(d, (cx0 + 30, y0 + 26), f"STEP {idx + 1}", 15, theme.ACCENT, ca, "bold")
+        yy = y0 + 56
+        for line in wrap(d, st.symbol, self.f.get("bold", 26), self.S(cx1 - cx0 - 56))[:2]:
+            self.text(d, (cx0 + 30, yy), line, 26, theme.TEXT, ca, "bold")
+            yy += 34
+        self.text(d, (cx0 + 30, yy + 4), fit(d, st.file, self.f.get("mono", 14), self.S(cx1 - cx0 - 56)), 14,
+                  theme.MUTED, ca, "mono")
+        yy += 40
+        ea = ease_out((t - 1.0) / 0.6) if not still else 1
+        for line in wrap(d, st.explanation, self.f.get("sans", 19), self.S(cx1 - cx0 - 56))[:10]:
+            self.text(d, (cx0 + 30, yy), line, 19, theme.TEXT, ea)
+            yy += 28
+        yy += 14
+        meta = [f"Lines {st.start}–{st.end}", st.language]
+        self.text(d, (cx0 + 30, yy), "  ·  ".join(meta), 15, theme.MUTED, ea, "mono")
+        yy += 34
+        if st.context and yy < y1 - 120:
+            self.text(d, (cx0 + 30, yy), "IN THIS MODULE", 13, theme.ACCENT_2, ea, "bold")
+            yy += 24
+            for line in wrap(d, st.context, self.f.get("sans", 16), self.S(cx1 - cx0 - 56))[:4]:
+                if yy > y1 - 80:
+                    break
+                self.text(d, (cx0 + 30, yy), line, 16, theme.MUTED, ea)
+                yy += 23
+        if idx + 1 < len(stops):
+            na = ease_out((t - dur * 0.6) / 0.6) if not still else 1
+            nxt = stops[idx + 1].symbol
+            label = "hands off to  →  " if stops[idx + 1].linked else "next stop  →  "
+            self.text(d, (cx0 + 30, y1 - 40), label + fit(d, nxt, self.f.get("mono", 15), self.S(200)), 15,
+                      theme.ACCENT_2, na, "mono")
 
     def scene_quickstart(self, d, img, sc: Scene, t, dur):
         self.header(d, sc.title, t)
@@ -461,7 +602,9 @@ class Renderer:
         for s in steps:
             cmds.append((f"# {s.title}", False))
             for c in (s.command or "").splitlines()[:3]:
-                cmds.append((c[:78], True))
+                c = c.split("  #")[0].rstrip()
+                if c.strip():
+                    cmds.append((c[:90], True))
         cmds = cmds[:13]
         total = sum(len(c) for c, _ in cmds) + len(cmds)
         typed = int(total * ease_in_out((t - 0.4) / max(1.0, dur * 0.5)))
@@ -474,9 +617,9 @@ class Renderer:
             y = y0 + 60 + i * 33
             if is_cmd:
                 self.text(d, (x0 + 30, y), "$", 20, theme.ACCENT, a, "mono")
-                self.text(d, (x0 + 56, y), vis, 20, "#F8F8F2", a, "mono")
+                self.text(d, (x0 + 56, y), fit(d, vis, self.f.get("mono", 20), self.S(x1 - x0 - 80)), 20, "#F8F8F2", a, "mono")
             else:
-                self.text(d, (x0 + 30, y), vis, 18, "#6B7499", a, "mono")
+                self.text(d, (x0 + 30, y), fit(d, vis, self.f.get("mono", 18), self.S(x1 - x0 - 60)), 18, "#6B7499", a, "mono")
 
     def scene_outro(self, d, img, sc: Scene, t, dur):
         a1, a2 = ease_out((t - 0.2) / 0.7), ease_out((t - 0.8) / 0.7)
@@ -497,20 +640,82 @@ def plan_timeline(n: Narrative, audio: dict[str, np.ndarray], target: float, has
     for sc in n.scenes:
         samples = audio.get(sc.id, np.zeros(0, dtype=np.float32))
         speech = len(samples) / tts.SAMPLE_RATE if len(samples) else len(sc.narration.split()) / 2.5
-        dur = max(MIN_SCENE.get(sc.id, 5.0) * scale, speech + 0.9, 2.5)
+        dur = max(min_scene(sc.id) * scale, speech + 0.8, 2.5)
         timed.append(TimedScene(sc, 0.0, dur, samples))
     total = sum(t.duration for t in timed)
     if total < target:  # stretch visual-heavy scenes to hit the target length
         extra = target - total
-        weights = {"architecture": 3, "code": 3, "features": 2, "stats": 2, "quickstart": 1, "problem": 1}
-        wsum = sum(weights.get(t.scene.id, 0) for t in timed) or 1
+        weights = {"architecture": 3, "flow": 2, "features": 2, "stats": 1, "quickstart": 1, "problem": 1}
+        w = lambda sid: 3 if sid.startswith("tour") else weights.get(sid, 0)  # noqa: E731
+        wsum = sum(w(t.scene.id) for t in timed) or 1
         for t in timed:
-            t.duration += extra * weights.get(t.scene.id, 0) / wsum
+            t.duration += extra * w(t.scene.id) / wsum
     start = 0.0
     for t in timed:
         t.start = start
         start += t.duration
     return timed
+
+
+def _speech_len(n: Narrative, audio: dict[str, np.ndarray]) -> dict[str, float]:
+    return {sc.id: (len(audio[sc.id]) / tts.SAMPLE_RATE if len(audio.get(sc.id, [])) else len(sc.narration.split()) / 2.5)
+            for sc in n.scenes}
+
+
+def fit_narration(n: Narrative, audio: dict[str, np.ndarray], target: float, engine: str, voice: str,
+                  work: Path, say: Callable[[str], None]) -> dict[str, np.ndarray]:
+    """Keep the video close to ``target`` seconds: drop trailing sentences, then speed speech up slightly."""
+    import re as _re
+
+    def total() -> float:
+        return sum(t.duration for t in plan_timeline(n, audio, target, engine != "none"))
+
+    for _ in range(12):
+        if total() <= target * 1.06:
+            break
+        lens = _speech_len(n, audio)
+        over = [sc for sc in n.scenes if lens[sc.id] > target * _share(sc.id, len(n.tour)) * 0.9]
+        rank = {sid: i for i, sid in enumerate(TRIM_PRIORITY)}
+        over.sort(key=lambda sc: rank.get(sc.id, 50))
+        changed = False
+        for sc in over:
+            sents = _re.split(r"(?<=[.!?])\s+", sc.narration.strip())
+            if len(sents) > 1:
+                sc.narration = " ".join(sents[:-1])
+                if engine != "none":
+                    audio[sc.id] = tts.synthesize(sc.narration, work / f"{sc.id}.wav", engine, voice)
+                changed = True
+                break
+        if not changed:  # no multi-sentence scene left: shorten the longest sentence at a clause boundary
+            for sc in sorted(over, key=lambda sc: -lens[sc.id]):
+                words = sc.narration.split()
+                cuts = [m.start() for m in _re.finditer(r", (?=(?:like|but|with|so|using|via|while|because|\w+ing)\b)",
+                                                        sc.narration)
+                        if sc.narration[:m.start()].count("(") == sc.narration[:m.start()].count(")")]
+                cut = cuts[-1] if cuts else -1
+                if len(words) > 14 and cut > 0 and len(sc.narration[:cut].split()) >= 9:
+                    sc.narration = sc.narration[:cut].rstrip(",;: ") + "."
+                    if engine != "none":
+                        audio[sc.id] = tts.synthesize(sc.narration, work / f"{sc.id}.wav", engine, voice)
+                    changed = True
+                    break
+        if not changed:
+            if any(sc.id == "stats" for sc in n.scenes):  # numbers are in the docs and slides anyway
+                n.scenes = [sc for sc in n.scenes if sc.id != "stats"]
+                continue
+            break
+    cur = total()
+    if engine != "none" and cur > target * 1.04:
+        factor = min(1.18, cur / target)
+        say(f"Tightening narration pace x{factor:.2f} to fit {target:.0f}s")
+        for sid in list(audio):
+            audio[sid] = tts.change_tempo(audio[sid], factor, work / f"{sid}_fast.wav")
+    return audio
+
+
+def _share(sid: str, n_tour: int) -> float:
+    from ..content import SCENE_SHARE
+    return SCENE_SHARE["tour"] / max(1, n_tour) if sid.startswith("tour") else SCENE_SHARE.get(sid, 0.08)
 
 
 def build_audio(timed: list[TimedScene], total: float, music: bool) -> np.ndarray:
@@ -563,12 +768,15 @@ def build_video(project: Project, n: Narrative, out_dir: Path, duration: float =
     out_dir.mkdir(parents=True, exist_ok=True)
     work = out_dir / "_work"
     work.mkdir(exist_ok=True)
+    import copy
+    n = copy.deepcopy(n)  # narration may be tightened for timing; keep the shared narrative intact
     engine = tts.pick_engine(tts_engine)
     say(f"Narrating {len(n.scenes)} scenes with TTS engine: {engine}")
     audio: dict[str, np.ndarray] = {}
     for sc in n.scenes:
         if engine != "none" and sc.narration:
             audio[sc.id] = tts.synthesize(sc.narration, work / f"{sc.id}.wav", engine, voice)
+    audio = fit_narration(n, audio, duration, engine, voice, work, say)
     timed = plan_timeline(n, audio, duration, engine != "none")
     total = sum(t.duration for t in timed)
     track = build_audio(timed, total, music)
@@ -585,7 +793,8 @@ def build_video(project: Project, n: Narrative, out_dir: Path, duration: float =
            "-c:a", "aac", "-b:a", "160k", "-shortest", str(mp4)]
     say(f"Rendering {nframes} frames ({total:.1f}s at {width}x{height}, {fps} fps)")
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
-    poster_at = next((t.start + t.duration * 0.7 for t in timed if t.scene.id == "architecture"), total * 0.4)
+    poster_at = next((t.start + t.duration * 0.8 for t in timed if t.scene.id == "tour1"),
+                     next((t.start + t.duration * 0.7 for t in timed if t.scene.id == "architecture"), total * 0.4))
     poster_saved = False
     idx = 0
     try:

@@ -1,10 +1,25 @@
 # repo2demo
 
-Point repo2demo at a codebase, local or on GitHub, and it produces:
+A local web app: paste a GitHub link or a folder path, and it produces:
 
-- **Documentation**: a static HTML site, Markdown pages, a single `DOCUMENTATION.md`, an `mkdocs.yml`, and a Word file if pandoc is installed.
-- **A slide deck**: PowerPoint (`.pptx` with speaker notes and native charts), reveal.js HTML, and Marp markdown.
-- **A narrated demo video of about 60 seconds**: an MP4 (H.264/AAC) with burned-in captions, an `.srt` file and a poster image.
+- **Slides** explaining what the repo is and how it's built: PowerPoint (`.pptx`, speaker notes, native charts), a self-contained HTML deck that works offline, and Marp markdown.
+- **An implementation walkthrough**: it follows the real code path from an entry point through what it calls, showing each step's source with highlighted lines and a plain-English explanation.
+- **Illustrated documentation**: an HTML site, Markdown and Word files, with generated images (architecture map, execution flow, code cards, module dependency graph, stats).
+- **A narrated video of about one minute**: animated architecture, a flow animation, source code typed live with line-by-line highlights, spoken English narration, captions, an `.srt` file and a poster image.
+
+## Run it locally
+
+```bash
+./run.sh                                             # macOS / Linux
+powershell -ExecutionPolicy Bypass -File .\run.ps1  # Windows
+docker compose up --build                            # anywhere, includes ffmpeg + voices
+```
+
+Then open http://127.0.0.1:8765. The scripts create a virtualenv, install everything (including the Piper neural voice when your platform supports it) and open the browser. The video needs `ffmpeg` (`brew install ffmpeg`, `sudo apt install ffmpeg` or `winget install Gyan.FFmpeg`).
+
+**For good English explanations, give it a Claude API key.** Set `ANTHROPIC_API_KEY` before starting, or paste a key into *Video & AI settings* for a single job (it is never saved to disk). Without a key it falls back to offline heuristics built from docstrings, comments and the call graph. Those are accurate, but they read like generated text.
+
+**Voice:** Piper (natural, open source, downloads a ~60 MB voice once) → macOS voices → Windows voices → eSpeak NG → Flite.
 
 The video is built entirely with open-source tools. Pillow draws the frames, ffmpeg encodes them, Piper, eSpeak NG or Flite provide the voice, and the ambient music is generated in numpy, so there are no licensing issues.
 
@@ -14,7 +29,7 @@ The video is built entirely with open-source tools. Pillow draws the frames, ffm
 - **Three ways to write the content**: Claude (best results), a local open-source model through Ollama, or a heuristic mode that needs no network and builds everything from the README, docstrings, comments and the import graph.
 - **Map/reduce understanding**: the LLM reads the most important files in batches, summarizes each one, then writes the overview, architecture, data flow, features, getting-started steps and the narration script. Hallucinated file paths are dropped before anything is rendered.
 - **A one-minute demo video**: eight animated scenes (intro, why it exists, by the numbers, architecture, features, a code walkthrough typed live, quick start, outro). The narration is synthesized for each scene and the timing adjusts to fit the target length.
-- **CLI and web UI**: `repo2demo generate …` or `repo2demo serve` for a browser front end with job history, a live log and previews.
+- **CLI and web UI**: `repo2demo generate …` or `repo2demo serve`: stage progress, tabs for the video, slides, walkthrough, docs and images, history, and deep links (`#<job>/<tab>`).
 - **Fails partially, not totally**: if one output fails (for example, ffmpeg is missing), the others are still produced and the error is listed in `report.json`.
 
 ## Quick start
@@ -80,7 +95,7 @@ repo2demo doctor
 | `ANTHROPIC_API_KEY` | Enables Claude (picked automatically when set) |
 | `REPO2DEMO_MODEL` | Claude model (default `claude-sonnet-5-5`) |
 | `OLLAMA_HOST`, `REPO2DEMO_OLLAMA_MODEL` | Local LLM endpoint and model |
-| `PIPER_MODEL` | Path to a Piper `.onnx` voice, for the best open-source narration |
+| `PIPER_MODEL` / `REPO2DEMO_PIPER_VOICE` | A Piper `.onnx` voice file, or a voice name to download (default `en_US-lessac-medium`) |
 | `GITHUB_TOKEN` | Clone private repositories |
 | `REPO2DEMO_CACHE` | Cache directory for clones and LLM responses (default `~/.cache/repo2demo`) |
 
@@ -92,8 +107,9 @@ repo2demo-output/<name>/
 ├── analysis.json         # static analysis (files, symbols, deps, import graph)
 ├── narrative.json        # the generated story every output is rendered from
 ├── report.json           # outputs, timings, warnings, errors
-├── docs/   site/*.html  markdown/*.md  DOCUMENTATION.md  mkdocs.yml  documentation.docx
-├── slides/ slides.pptx  slides.html  slides.marp.md
+├── images/ architecture.png flow.png tour-1..3.png dependency-graph.png hero.png …
+├── docs/   site/*.html (incl. walkthrough.html)  markdown/*.md  DOCUMENTATION.md  documentation.docx
+├── slides/ slides.pptx  slides.html (offline)  slides.marp.md
 └── video/  demo.mp4  demo.srt  poster.png  timeline.json
 ```
 

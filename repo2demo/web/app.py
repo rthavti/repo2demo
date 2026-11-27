@@ -16,6 +16,10 @@ from flask import Flask, abort, jsonify, render_template, request, send_from_dir
 from ..ingest import _is_remote, GITHUB_SHORTHAND
 from ..pipeline import ALL_OUTPUTS, Options, run
 
+STAGES = [("fetch", "Resolving source"), ("analyze", "Analyzing"), ("understand", "Understanding"),
+          ("images", "Rendering diagrams"), ("docs", "Writing documentation"), ("slides", "Building slide deck"),
+          ("video", "Producing demo video"), ("done", "Done")]
+
 RES = {"360p": (640, 360), "480p": (854, 480), "720p": (1280, 720), "1080p": (1920, 1080)}
 
 
@@ -43,7 +47,7 @@ class JobStore:
     def submit(self, source: str, opts: Options) -> dict:
         jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]
         job = {"id": jid, "source": source, "status": "queued", "log": [], "created": time.time(),
-               "report": None, "options": {k: v for k, v in asdict(opts).items() if k != "cache_dir"}}
+               "report": None, "options": {k: v for k, v in asdict(opts).items() if k not in {"cache_dir", "api_key"}}}
         with self.lock:
             self.jobs[jid] = job
             self._save(job)
@@ -56,6 +60,12 @@ class JobStore:
         def progress(msg: str):
             with self.lock:
                 job["log"].append(f"{time.strftime('%H:%M:%S')}  {msg}")
+                for key, prefix in STAGES:
+                    if msg.startswith(prefix):
+                        job["stage"] = key
+                m = __import__("re").search(r"rendered (\d+)/(\d+) frames", msg)
+                if m:
+                    job["video_progress"] = int(m.group(1)) / max(1, int(m.group(2)))
                 self._save(job)
 
         job["status"] = "running"
@@ -113,7 +123,8 @@ def create_app(workdir: Path, remote_only: bool | None = None) -> Flask:
                        provider=data.get("provider", "auto"), model=data.get("model") or None,
                        duration=duration, width=w, height=h, tts=data.get("tts", "auto"),
                        ref=(data.get("ref") or None), music=str(data.get("music", "true")).lower() != "false",
-                       captions=str(data.get("captions", "true")).lower() != "false")
+                       captions=str(data.get("captions", "true")).lower() != "false",
+                       api_key=(data.get("api_key") or "").strip() or None)
         job = store.submit(source, opts)
         return jsonify(id=job["id"], status=job["status"]), 202
 
@@ -136,6 +147,17 @@ def create_app(workdir: Path, remote_only: bool | None = None) -> Flask:
             abort(404)
         return send_from_directory(store.root / jid, "output.zip", as_attachment=True,
                                    download_name=f"repo2demo-{jid}.zip")
+
+    @app.get("/api/capabilities")
+    def capabilities():
+        import shutil as _sh
+
+        from ..generators import tts
+        from ..llm import _ollama_up
+        return jsonify(
+            ffmpeg=bool(_sh.which("ffmpeg")), git=bool(_sh.which("git")), pandoc=bool(_sh.which("pandoc")),
+            tts=list(tts.available_engines()), claude=bool(os.environ.get("ANTHROPIC_API_KEY")), ollama=_ollama_up(),
+            remote_only=remote_only)
 
     @app.get("/healthz")
     def health():

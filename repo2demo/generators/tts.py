@@ -1,7 +1,7 @@
 """Open-source text-to-speech with graceful fallback.
 
-Engine order (``auto``): Piper (neural, best quality) → espeak-ng → ffmpeg's built-in
-flite filter → macOS ``say`` → silence. Every engine's output is normalized through
+Engine order (``auto``): Piper (neural, natural English; voice auto-downloaded once) →
+macOS ``say`` → Windows SAPI → espeak-ng → ffmpeg's built-in flite filter → silence. Every engine's output is normalized through
 ffmpeg to 22.05 kHz mono 16-bit WAV so the video pipeline sees one format.
 """
 from __future__ import annotations
@@ -58,29 +58,113 @@ def _ffmpeg_has_flite() -> bool:
         return False
 
 
-def available_engines() -> list[str]:
+PIPER_VOICE = os.environ.get("REPO2DEMO_PIPER_VOICE", "en_US-lessac-medium")
+PIPER_BASE = "https://huggingface.co/rhasspy/piper-voices/resolve/main"
+
+
+def _voice_dir() -> Path:
+    base = os.environ.get("REPO2DEMO_CACHE") or os.path.join(
+        os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")), "repo2demo")
+    return Path(base) / "voices"
+
+
+def _piper_module() -> bool:
+    try:
+        import piper  # noqa: F401
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def piper_model(download: bool = True) -> Path | None:
+    """Path to a Piper voice: $PIPER_MODEL, the cache, or downloaded once from the official voice repo."""
+    env = os.environ.get("PIPER_MODEL")
+    if env and Path(env).exists():
+        return Path(env)
+    name = PIPER_VOICE
+    dest = _voice_dir() / f"{name}.onnx"
+    if dest.exists() and dest.with_suffix(".onnx.json").exists():
+        return dest
+    if not download or os.environ.get("REPO2DEMO_OFFLINE") == "1":
+        return None
+    try:
+        import requests
+        lang, rest = name.split("-", 1)
+        speaker, quality = rest.rsplit("-", 1)
+        url = f"{PIPER_BASE}/{lang.split('_')[0]}/{lang}/{speaker}/{quality}/{name}.onnx"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        for suffix in (".onnx.json", ".onnx"):
+            r = requests.get(url.replace(".onnx", suffix), timeout=120, stream=True)
+            r.raise_for_status()
+            tmp = dest.parent / (dest.stem + suffix + ".part")
+            with open(tmp, "wb") as fh:
+                for chunk in r.iter_content(1 << 16):
+                    fh.write(chunk)
+            tmp.rename(dest.parent / (dest.stem + suffix))
+        log.info("downloaded Piper voice %s", name)
+        return dest
+    except Exception as e:  # noqa: BLE001
+        log.warning("could not download Piper voice %s: %s", name, e)
+        return None
+
+
+@lru_cache(maxsize=None)
+def available_engines() -> tuple[str, ...]:
     engines = []
-    if shutil.which("piper") and os.environ.get("PIPER_MODEL") and Path(os.environ["PIPER_MODEL"]).exists():
+    if (_piper_module() or shutil.which("piper")) and piper_model(download=False) is not None:
         engines.append("piper")
+    elif _piper_module() or shutil.which("piper"):
+        engines.append("piper")  # voice will be downloaded on first use
+    if shutil.which("say"):
+        engines.append("say")  # macOS neural voices
+    if os.name == "nt" and shutil.which("powershell"):
+        engines.append("sapi")  # Windows built-in voices
     if shutil.which("espeak-ng") or shutil.which("espeak"):
         engines.append("espeak")
     if _ffmpeg_has_flite():
         engines.append("flite")
-    if shutil.which("say"):
-        engines.append("say")
-    return engines
+    return tuple(engines)
 
 
 def pick_engine(preferred: str = "auto") -> str:
-    engines = available_engines()
-    if preferred not in ("auto", "") and preferred != "none":
-        if preferred not in engines:
-            log.warning("TTS engine %s not available (have: %s)", preferred, engines or "none")
-        else:
-            return preferred
+    engines = list(available_engines())
     if preferred == "none":
         return "none"
+    if preferred not in ("auto", ""):
+        if preferred in engines:
+            return preferred
+        log.warning("TTS engine %s not available (have: %s)", preferred, engines or "none")
     return engines[0] if engines else "none"
+
+
+def _piper_synth(text: str, out: Path) -> None:
+    model = piper_model()
+    if model is None:
+        raise OSError("no Piper voice available")
+    if _piper_module():
+        import wave as _wave
+        from piper import PiperVoice  # type: ignore
+        voice = _piper_cache.get(str(model)) or PiperVoice.load(str(model))
+        _piper_cache[str(model)] = voice
+        with _wave.open(str(out), "wb") as wf:
+            if hasattr(voice, "synthesize_wav"):  # piper-tts >= 1.3
+                voice.synthesize_wav(text, wf)
+            else:  # piper-tts 1.2
+                voice.synthesize(text, wf)
+        return
+    subprocess.run(["piper", "--model", str(model), "--output_file", str(out)], input=text, text=True,
+                   check=True, capture_output=True, timeout=300)
+
+
+_piper_cache: dict = {}
+
+SAPI_SCRIPT = """Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+{voice}
+$s.Rate = 0
+$s.SetOutputToWaveFile('{out}')
+$s.Speak([IO.File]::ReadAllText('{txt}'))
+$s.Dispose()"""
 
 
 def _normalize(src: Path, dst: Path) -> None:
@@ -88,7 +172,8 @@ def _normalize(src: Path, dst: Path) -> None:
                     "-ac", "1", "-sample_fmt", "s16", str(dst)], check=True, timeout=120)
 
 
-def synthesize(text: str, out_wav: Path, engine: str = "auto", voice: str = "") -> np.ndarray:
+def synthesize(text: str, out_wav: Path, engine: str = "auto", voice: str = "",
+               _tried: frozenset = frozenset()) -> np.ndarray:
     """Render ``text`` to ``out_wav`` and return float32 samples in [-1, 1] (empty if engine is none)."""
     engine = pick_engine(engine)
     text = speakable(text)
@@ -101,8 +186,13 @@ def synthesize(text: str, out_wav: Path, engine: str = "auto", voice: str = "") 
         txt.write_text(text)
         try:
             if engine == "piper":
-                subprocess.run(["piper", "--model", os.environ["PIPER_MODEL"], "--output_file", str(raw)],
-                               input=text, text=True, check=True, capture_output=True, timeout=300)
+                _piper_synth(text, raw)
+            elif engine == "sapi":
+                vline = f"$s.SelectVoice('{voice}')" if voice else \
+                    "try { $s.SelectVoiceByHints('Female') } catch {}"
+                subprocess.run(["powershell", "-NoProfile", "-Command",
+                                SAPI_SCRIPT.format(voice=vline, out=str(raw), txt=str(txt))],
+                               check=True, capture_output=True, timeout=300)
             elif engine == "espeak":
                 exe = shutil.which("espeak-ng") or shutil.which("espeak")
                 subprocess.run([exe, "-v", voice or "en-us", "-s", "160", "-p", "45", "-f", str(txt), "-w", str(raw)],
@@ -113,14 +203,32 @@ def synthesize(text: str, out_wav: Path, engine: str = "auto", voice: str = "") 
                                check=True, capture_output=True, timeout=300)
             elif engine == "say":
                 aiff = Path(td) / "raw.aiff"
-                cmd = ["say", "-o", str(aiff), "-f", str(txt)] + (["-v", voice] if voice else [])
+                cmd = ["say", "-o", str(aiff), "-r", "185", "-f", str(txt)] + (["-v", voice] if voice else [])
                 subprocess.run(cmd, check=True, capture_output=True, timeout=300)
                 raw = aiff
             _normalize(raw, out_wav)
-        except (subprocess.SubprocessError, OSError) as e:
+        except Exception as e:  # noqa: BLE001 - any engine failure falls back to the next engine
             log.warning("TTS (%s) failed: %s", engine, e)
+            fallbacks = [x for x in available_engines() if x != engine and x not in _tried]
+            if fallbacks:
+                return synthesize(text, out_wav, fallbacks[0], "", _tried | {engine})
             return np.zeros(0, dtype=np.float32)
     return read_wav(out_wav)
+
+
+def change_tempo(samples: np.ndarray, factor: float, tmp: Path) -> np.ndarray:
+    """Speed speech up/down without changing pitch (ffmpeg atempo)."""
+    if not len(samples) or abs(factor - 1) < 0.01:
+        return samples
+    src = tmp.with_suffix(".src.wav")
+    write_wav(src, samples)
+    try:
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(src), "-filter:a",
+                        f"atempo={factor:.3f}", "-ar", str(SAMPLE_RATE), "-ac", "1", str(tmp)],
+                       check=True, capture_output=True, timeout=120)
+        return read_wav(tmp)
+    except (subprocess.SubprocessError, OSError):
+        return samples
 
 
 def read_wav(path: Path) -> np.ndarray:

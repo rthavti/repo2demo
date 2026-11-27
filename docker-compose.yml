@@ -1,0 +1,14 @@
+# docker compose up --build   →   http://localhost:8765
+# Put code you want to analyze under ./workspace and enter /workspace/<folder> in the UI.
+services:
+  repo2demo:
+    build: .
+    ports:
+      - "8765:8765"
+    environment:
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+    volumes:
+      - ./data:/data
+      - ./workspace:/workspace:ro
+    restart: unless-stopped

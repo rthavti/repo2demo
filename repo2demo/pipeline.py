@@ -47,6 +47,7 @@ class Options:
     max_files: int = 60
     refresh: bool = False
     zip: bool = True
+    api_key: str | None = field(default=None, repr=False)  # never written to disk
     cache_dir: Path = field(default_factory=default_cache_dir)
 
 
@@ -105,7 +106,7 @@ def run(source: str, out_dir: str | Path, opts: Options | None = None,
         f"{project.symbol_count:,} symbols ({', '.join(list(project.languages)[:3])})")
 
     with step("understand"):
-        llm = make_llm(opts.provider, opts.model, cache_dir=opts.cache_dir / "llm")
+        llm = make_llm(opts.provider, opts.model, cache_dir=opts.cache_dir / "llm", api_key=opts.api_key)
         say(f"Understanding the code with {llm.label if llm else 'heuristic analysis (no LLM configured)'}")
         narrative = build_narrative(project, llm, opts.duration, opts.max_files, say)
     if "understand" in report.errors:
@@ -115,16 +116,23 @@ def run(source: str, out_dir: str | Path, opts: Options | None = None,
     report.warnings.extend(narrative.warnings)
     (out / "narrative.json").write_text(json.dumps(narrative.to_dict(), indent=2, default=str))
 
+    images: dict[str, str] = {}
+    if {"docs", "slides"} & set(opts.outputs):
+        say("Rendering diagrams and code images")
+        with step("images"):
+            from .generators.images import build_images
+            images = build_images(project, narrative, out / "images")
+            report.outputs["images"] = {k: f"images/{v}" for k, v in images.items()}
     if "docs" in opts.outputs:
         say("Writing documentation")
         with step("docs"):
             from .generators.docs import build_docs
-            report.outputs["docs"] = build_docs(project, narrative, out / "docs")
+            report.outputs["docs"] = build_docs(project, narrative, out / "docs", out / "images", images)
     if "slides" in opts.outputs:
         say("Building slide deck")
         with step("slides"):
             from .generators.slides import build_slides
-            report.outputs["slides"] = build_slides(project, narrative, out / "slides")
+            report.outputs["slides"] = build_slides(project, narrative, out / "slides", out / "images", images)
     if "video" in opts.outputs:
         say("Producing demo video")
         with step("video"):

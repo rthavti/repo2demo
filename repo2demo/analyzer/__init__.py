@@ -219,10 +219,13 @@ def analyze(root: str | Path, source: str | None = None, max_files: int = 5000) 
     project.skipped_files = getattr(iter_files, "last_skipped", 0)
 
     by_path = {f.path: f for f in files}
+    declared: list[str] = []
     for ep in manifest.get("entry_points", []):
         for cand in (ep, ep + ".js", ep + ".ts", ep + "/index.js", ep + "/index.ts"):
             if cand in by_path:
                 by_path[cand].is_entry = True
+                if cand not in declared:
+                    declared.append(cand)
                 break
 
     project.files = files
@@ -265,7 +268,9 @@ def analyze(root: str | Path, source: str | None = None, max_files: int = 5000) 
         s -= 2.0 if f.language in {"CSS", "SCSS", "HTML"} else 0.0
         f.score = round(s, 3)
 
-    project.entry_points = [f.path for f in sorted(files, key=lambda x: -x.score) if f.is_entry][:8]
+    others = [f.path for f in sorted(files, key=lambda x: -x.score)
+              if f.is_entry and f.path not in declared and not f.is_test and not is_aux(f.path)]
+    project.entry_points = (declared + others)[:8]
     project.dependencies = manifest["deps"]
     project.dev_dependencies = manifest["dev_deps"]
     project.frameworks = detect_frameworks(manifest["deps"], manifest["dev_deps"])

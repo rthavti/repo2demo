@@ -16,7 +16,7 @@ def test_heuristic_narrative(sample_repo):
     assert "Fast CLI" in titles and "REST API" in titles
     assert any("pip install -e ." in s.command for s in n.getting_started)
     assert any("tasky add" in u.code for u in n.usage)
-    assert [s.id for s in n.scenes] == SCENE_ORDER
+    assert [s.id for s in n.scenes][0] == "intro" and any(s.id.startswith("tour") for s in n.scenes)
     assert n.highlight and n.highlight.code.strip()
     assert n.components
     assert n.generated_by == "heuristic"
@@ -98,3 +98,37 @@ def test_ingest_local_and_errors(sample_repo, tmp_path):
     assert src.root == sample_repo.resolve() and not src.is_remote
     with pytest.raises(IngestError):
         resolve_source(str(tmp_path / "missing" / "dir"), tmp_path / "cache")
+
+
+def test_tour_follows_call_path(sample_repo):
+    from repo2demo.content import build_tour
+    p = analyze(sample_repo)
+    tour = build_tour(p)
+    assert tour[0].file == "tasky/cli.py" and tour[0].symbol == "main"
+    assert tour[1].file == "tasky/store.py" and tour[1].linked  # cli.main calls TaskStore
+    assert all(t.code and t.focus for t in tour)
+    assert "tasky/cli.py" in tour[0].narration or "cli.py" in tour[0].narration
+
+
+def test_english_helpers():
+    from repo2demo.english import describe_action, intro_sentence, join_list
+    assert describe_action("Insert a new task and return it.") == "inserts a new task and returns it"
+    assert intro_sentence("Tasky", "A tiny task tracker") == "Tasky is a tiny task tracker."
+    assert intro_sentence("express", "Fast, minimalist web framework") == "express is a fast, minimalist web framework."
+    assert join_list(["a", "b", "c"]) == "a, b, and c"
+
+
+def test_llm_tour_merge(sample_repo):
+    class TourLLM(FakeLLM):
+        def complete(self, system, prompt, max_tokens=None):
+            if "Summarize each source file" in prompt:
+                return super().complete(system, prompt, max_tokens)
+            d = json.loads(super().complete(system, prompt, max_tokens))
+            d["tour"] = [{"file": "tasky/store.py", "symbol": "TaskStore.add", "explanation": "Writes a row.",
+                          "narration": "Adding a task writes a row to SQLite."},
+                         {"file": "ghost.py", "symbol": "nope"}]
+            return json.dumps(d)
+
+    n = build_narrative(analyze(sample_repo), TourLLM(), duration=60)
+    assert [t.symbol for t in n.tour] == ["TaskStore.add"]
+    assert n.scene("tour1").narration == "Adding a task writes a row to SQLite."

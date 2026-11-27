@@ -7,12 +7,20 @@ from .model import Symbol
 
 
 def _first_line(doc: str | None) -> str:
+    """First sentence of a docstring (may span several lines), stopping at a blank line or field list."""
     if not doc:
         return ""
+    parts: list[str] = []
     for line in doc.strip().splitlines():
-        if line.strip():
-            return line.strip()
-    return ""
+        s = line.strip()
+        if not s or s.startswith((":", "Args:", "Returns:", "Example", ">>>", "..", "-", "*")):
+            break
+        parts.append(s)
+        if s.endswith((".", "!", "?")):
+            break
+    text = " ".join(parts)
+    m = __import__("re").match(r"(.+?[.!?])(\s|$)", text)
+    return (m.group(1) if m else text)[:300]
 
 
 def _signature(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
@@ -28,6 +36,14 @@ def _signature(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
             ret = ""
     prefix = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
     return f"{prefix} {node.name}({args}){ret}"
+
+
+def _is_overload(node) -> bool:
+    for d in getattr(node, "decorator_list", []):
+        name = getattr(d, "attr", None) or getattr(d, "id", None)
+        if name == "overload":
+            return True
+    return False
 
 
 def analyze_python(text: str, rel: str) -> tuple[list[Symbol], list[str], str, bool]:
@@ -70,7 +86,7 @@ def analyze_python(text: str, rel: str) -> tuple[list[Symbol], list[str], str, b
             ))
             for item in node.body:
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    if item.name.startswith("__") and item.name != "__init__":
+                    if _is_overload(item) or (item.name.startswith("__") and item.name != "__init__"):
                         continue
                     symbols.append(Symbol(
                         name=item.name, kind="method", file=rel, line=item.lineno,
@@ -78,7 +94,7 @@ def analyze_python(text: str, rel: str) -> tuple[list[Symbol], list[str], str, b
                         doc=_first_line(ast.get_docstring(item)), parent=node.name,
                         exported=not item.name.startswith("_"),
                     ))
-        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and not _is_overload(node):
             symbols.append(Symbol(
                 name=node.name, kind="function", file=rel, line=node.lineno,
                 end_line=getattr(node, "end_lineno", None), signature=_signature(node),

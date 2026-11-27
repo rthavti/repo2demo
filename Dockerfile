@@ -8,7 +8,8 @@ RUN apt-get update \
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./
 COPY repo2demo ./repo2demo
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir . \
+ && (pip install --no-cache-dir "piper-tts>=1.2" || echo "piper unavailable, using espeak")
 
 ENV REPO2DEMO_CACHE=/data/cache
 VOLUME ["/data", "/workspace"]

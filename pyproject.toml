@@ -30,6 +30,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=7.4"]
+voice = ["piper-tts>=1.2"]
 
 [project.scripts]
 repo2demo = "repo2demo.cli:main"

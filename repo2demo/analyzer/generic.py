@@ -139,7 +139,14 @@ def _doc_above(lines: list[str], idx: int) -> str:
             collected.append(txt)
         j -= 1
     collected.reverse()
-    return collected[0] if collected else ""
+    if not collected:
+        return ""
+    text = ""
+    for part in collected[:4]:
+        text = (text + " " + part).strip()
+        if text.endswith((".", "!", "?")):
+            break
+    return text
 
 
 def _block_end(lines: list[str], idx: int, language: str) -> int | None:
