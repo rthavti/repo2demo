@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>repo2demo</title>
+<style>
+:root{--bg:#0B1020;--bg2:#121a33;--surface:#182241;--text:#E8ECF8;--muted:#98A2C3;--accent:#6EE7B7;--accent2:#818CF8;--err:#f87171}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(1200px 600px at 80% -10%,#24206155,transparent),var(--bg);color:var(--text);font:15px/1.55 Inter,system-ui,-apple-system,Segoe UI,sans-serif;min-height:100vh}
+header{padding:36px 40px 8px}h1{margin:0;font-size:34px;letter-spacing:-.5px}h1 span{color:var(--accent)}
+.sub{color:var(--muted);margin-top:4px}
+main{display:grid;grid-template-columns:420px 1fr;gap:24px;padding:24px 40px 48px}
+@media(max-width:1000px){main{grid-template-columns:1fr}}
+.card{background:var(--surface);border:1px solid #ffffff10;border-radius:16px;padding:22px}
+label{display:block;font-size:13px;color:var(--muted);margin:14px 0 6px}
+input,select{width:100%;padding:11px 12px;border-radius:10px;border:1px solid #ffffff1f;background:#0d1328;color:var(--text);font:inherit}
+input:focus,select:focus{outline:2px solid var(--accent2);border-color:transparent}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.checks{display:flex;gap:16px;margin-top:8px;flex-wrap:wrap}.checks label{display:flex;gap:6px;align-items:center;margin:0;color:var(--text);font-size:14px}
+.checks input{width:auto}
+button{margin-top:20px;width:100%;padding:13px;border:0;border-radius:12px;background:linear-gradient(90deg,var(--accent),#5eead4);color:#062016;font-weight:700;font-size:15px;cursor:pointer}
+button:disabled{opacity:.5;cursor:wait}
+.jobs{margin-top:22px}.job{display:flex;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:10px;cursor:pointer;font-size:13px}
+.job:hover,.job.active{background:#ffffff0d}.job .src{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pill{font-size:11px;padding:2px 8px;border-radius:999px;background:#ffffff14;white-space:nowrap}
+.pill.done{background:#065f46;color:#a7f3d0}.pill.running,.pill.queued{background:#3730a3;color:#c7d2fe}.pill.failed{background:#7f1d1d;color:#fecaca}.pill.partial{background:#78350f;color:#fde68a}
+pre.log{background:#070a14;border-radius:12px;padding:14px;max-height:260px;overflow:auto;font:12.5px/1.5 ui-monospace,Menlo,monospace;color:#b8c0de;white-space:pre-wrap}
+video{width:100%;border-radius:14px;background:#000;margin-top:14px}
+.links{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:16px}
+.links a{display:block;padding:14px;border-radius:12px;background:#0d1328;color:var(--text);text-decoration:none;border:1px solid #ffffff12}
+.links a:hover{border-color:var(--accent)}.links b{display:block;color:var(--accent)}.links small{color:var(--muted)}
+.empty{color:var(--muted);text-align:center;padding:80px 20px}.err{color:var(--err)}
+iframe{width:100%;height:520px;border:0;border-radius:12px;margin-top:16px;background:#000}
+.tabs{display:flex;gap:8px;margin-top:16px}.tabs button{width:auto;margin:0;padding:8px 14px;background:#0d1328;color:var(--text);font-weight:500;border:1px solid #ffffff18}
+.tabs button.on{border-color:var(--accent);color:var(--accent)}
+</style>
+</head>
+<body>
+<header><h1>repo<span>2</span>demo</h1><div class="sub">Point at a codebase. Get documentation, a slide deck and a one-minute narrated demo video.</div></header>
+<main>
+<section>
+  <form class="card" id="form">
+    <label for="source">Repository</label>
+    <input id="source" name="source" required placeholder="{{ 'https://github.com/owner/repo' if remote_only else 'https://github.com/owner/repo  or  /path/to/project' }}">
+    <div class="row">
+      <div><label for="ref">Branch / tag</label><input id="ref" name="ref" placeholder="default"></div>
+      <div><label for="provider">Content written by</label>
+        <select id="provider" name="provider"><option value="auto">Auto (Claude → Ollama → heuristic)</option>
+        <option value="anthropic">Claude</option><option value="ollama">Ollama (local)</option><option value="none">Heuristic only</option></select></div>
+    </div>
+    <label>Outputs</label>
+    <div class="checks">
+      <label><input type="checkbox" name="outputs" value="docs" checked> Docs</label>
+      <label><input type="checkbox" name="outputs" value="slides" checked> Slides</label>
+      <label><input type="checkbox" name="outputs" value="video" checked> Video</label>
+    </div>
+    <div class="row">
+      <div><label for="duration">Video length (s)</label><input id="duration" name="duration" type="number" min="15" max="180" value="60"></div>
+      <div><label for="resolution">Resolution</label><select id="resolution" name="resolution"><option>720p</option><option>1080p</option><option>480p</option></select></div>
+    </div>
+    <div class="row">
+      <div><label for="tts">Voice engine</label><select id="tts" name="tts"><option value="auto">Auto</option><option value="piper">Piper</option><option value="espeak">eSpeak NG</option><option value="flite">Flite</option><option value="none">No narration</option></select></div>
+      <div><label>&nbsp;</label><div class="checks"><label><input type="checkbox" name="music" checked> Music</label><label><input type="checkbox" name="captions" checked> Captions</label></div></div>
+    </div>
+    <button id="go" type="submit">Generate</button>
+    <div id="formerr" class="err"></div>
+  </form>
+  <div class="card jobs"><b>Recent jobs</b><div id="jobs"></div></div>
+</section>
+<section class="card" id="detail"><div class="empty">Submit a repository to get started.</div></section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+let current = null, timer = null;
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+$("#form").addEventListener("submit", async e => {
+  e.preventDefault(); $("#formerr").textContent = "";
+  const fd = new FormData(e.target);
+  const body = Object.fromEntries(fd.entries());
+  body.outputs = fd.getAll("outputs");
+  body.music = fd.get("music") ? "true" : "false"; body.captions = fd.get("captions") ? "true" : "false";
+  if (!body.outputs.length) { $("#formerr").textContent = "Pick at least one output."; return; }
+  $("#go").disabled = true;
+  try {
+    const r = await fetch("/api/jobs", {method: "POST", headers: {"content-type": "application/json"}, body: JSON.stringify(body)});
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    select(j.id); loadJobs();
+  } catch (err) { $("#formerr").textContent = err.message; }
+  finally { $("#go").disabled = false; }
+});
+
+async function loadJobs() {
+  const jobs = await (await fetch("/api/jobs")).json();
+  $("#jobs").innerHTML = jobs.length ? jobs.map(j => `<div class="job ${j.id === current ? "active" : ""}" onclick="select('${j.id}')">
+     <span class="src">${esc(j.source)}</span><span class="pill ${j.status}">${j.status}</span></div>`).join("") : '<div class="sub">No jobs yet.</div>';
+}
+
+function select(id) { current = id; clearTimeout(timer); poll(); loadJobs(); }
+
+async function poll() {
+  if (!current) return;
+  const j = await (await fetch(`/api/jobs/${current}`)).json();
+  render(j);
+  if (["queued", "running"].includes(j.status)) timer = setTimeout(poll, 1500); else loadJobs();
+}
+
+function render(j) {
+  const base = `/jobs/${j.id}/`;
+  const o = (j.report && j.report.outputs) || {};
+  let html = `<div style="display:flex;justify-content:space-between;gap:12px;align-items:center">
+    <div><b style="font-size:18px">${esc(j.report?.project || j.source)}</b><div class="sub">${esc(j.source)}</div></div>
+    <span class="pill ${j.status}">${j.status}</span></div>`;
+  if (o.video) html += `<video controls preload="metadata" poster="${base}${o.video.poster}" src="${base}${o.video.mp4}"><track kind="captions" src="${base}${o.video.srt}" default></video>`;
+  const links = [];
+  if (o.docs) { links.push(["Docs site", base + o.docs.site, "browse the generated documentation"]);
+                links.push(["DOCUMENTATION.md", base + o.docs.markdown, "single-file markdown"]);
+                if (o.docs.docx) links.push(["Word document", base + o.docs.docx, ".docx via pandoc"]); }
+  if (o.slides) { links.push(["Present slides", base + o.slides.html, "reveal.js in the browser"]);
+                  links.push(["PowerPoint", base + o.slides.pptx, ".pptx with speaker notes"]); }
+  if (o.video) links.push(["Video file", base + o.video.mp4, `${o.video.duration}s · voice: ${o.video.tts}`]);
+  if (j.report) links.push(["Everything (.zip)", `/jobs/${j.id}.zip`, "all outputs + analysis json"]);
+  if (links.length) html += `<div class="links">${links.map(([t, h, s]) => `<a href="${h}" target="_blank"><b>${t}</b><small>${esc(s)}</small></a>`).join("")}</div>`;
+  if (o.slides || o.docs) html += `<div class="tabs">${o.slides ? `<button class="on" onclick="frame(this,'${base}${o.slides.html}')">Slides</button>` : ""}${o.docs ? `<button class="${o.slides ? "" : "on"}" onclick="frame(this,'${base}${o.docs.site}')">Docs</button>` : ""}</div>
+     <iframe id="preview" src="${base}${o.slides ? o.slides.html : o.docs.site}"></iframe>`;
+  if (j.report && Object.keys(j.report.errors || {}).length) html += Object.entries(j.report.errors).map(([k, v]) => `<p class="err">${esc(k)}: ${esc(v)}</p>`).join("");
+  html += `<label>Log</label><pre class="log">${esc((j.log || []).join("\n"))}</pre>`;
+  const keepFrame = document.getElementById("preview");
+  if (keepFrame && j.status === "done" && $("#detail").dataset.job === j.id && $("#detail").dataset.status === j.status) return;
+  $("#detail").innerHTML = html; $("#detail").dataset.job = j.id; $("#detail").dataset.status = j.status;
+  const log = document.querySelector("pre.log"); if (log) log.scrollTop = log.scrollHeight;
+}
+function frame(btn, src) { document.querySelectorAll(".tabs button").forEach(b => b.classList.remove("on")); btn.classList.add("on"); $("#preview").src = src; }
+loadJobs();
+</script>
+</body>
+</html>
