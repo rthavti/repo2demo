@@ -101,7 +101,7 @@ def run(source: str, out_dir: str | Path, opts: Options | None = None,
         if not project.source_files():
             raise RuntimeError("no source files found to analyze")
     report.project = project.name
-    (out / "analysis.json").write_text(json.dumps(project.to_dict(), indent=2, default=str))
+    (out / "analysis.json").write_text(json.dumps(project.to_dict(), indent=2, default=str), encoding="utf-8")
     say(f"Found {len(project.source_files())} source files, {project.total_lines:,} LOC, "
         f"{project.symbol_count:,} symbols ({', '.join(list(project.languages)[:3])})")
 
@@ -114,7 +114,7 @@ def run(source: str, out_dir: str | Path, opts: Options | None = None,
         narrative = heuristic_narrative(project, opts.duration)
     report.generated_by = narrative.generated_by
     report.warnings.extend(narrative.warnings)
-    (out / "narrative.json").write_text(json.dumps(narrative.to_dict(), indent=2, default=str))
+    (out / "narrative.json").write_text(json.dumps(narrative.to_dict(), indent=2, default=str), encoding="utf-8")
 
     images: dict[str, str] = {}
     if {"docs", "slides"} & set(opts.outputs):
@@ -143,7 +143,7 @@ def run(source: str, out_dir: str | Path, opts: Options | None = None,
                 progress=say)
 
     write_index(report, narrative, out)
-    (out / "report.json").write_text(json.dumps(asdict(report), indent=2))
+    (out / "report.json").write_text(json.dumps(asdict(report), indent=2), encoding="utf-8")
     if opts.zip:
         with step("bundle"):
             zpath = out.parent / f"{out.name}.zip"
@@ -152,7 +152,7 @@ def run(source: str, out_dir: str | Path, opts: Options | None = None,
                     if f.is_file():
                         z.write(f, f.relative_to(out))
             report.outputs["bundle"] = {"zip": str(zpath)}
-            (out / "report.json").write_text(json.dumps(asdict(report), indent=2))
+            (out / "report.json").write_text(json.dumps(asdict(report), indent=2), encoding="utf-8")
     say("Done" + (" with errors: " + ", ".join(report.errors) if report.errors else ""))
     return report
 
@@ -187,7 +187,7 @@ video{width:100%;border-radius:16px;background:#000;box-shadow:0 20px 60px #0008
 
 def write_index(report: Report, narrative, out: Path) -> None:
     env = Environment(autoescape=select_autoescape(["html"]))
-    (out / "index.html").write_text(env.from_string(INDEX_TEMPLATE).render(r=report, n=narrative, t=theme))
+    (out / "index.html").write_text(env.from_string(INDEX_TEMPLATE).render(r=report, n=narrative, t=theme), encoding="utf-8")
 
 
 def clean_cache(opts: Options) -> None:

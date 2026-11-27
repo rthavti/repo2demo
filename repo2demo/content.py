@@ -326,7 +326,7 @@ def build_components(project: Project, limit: int = 7) -> list[Component]:
 
 def _read_lines(project: Project, path: str) -> list[str]:
     try:
-        return (Path(project.root) / path).read_text(errors="ignore").splitlines()
+        return (Path(project.root) / path).read_text(encoding="utf-8", errors="ignore").splitlines()
     except OSError:
         return []
 
@@ -942,7 +942,7 @@ def _file_batches(project: Project, max_files: int, per_file_chars: int, batch_c
     size = 0
     for f in project.ranked_files()[:max_files]:
         try:
-            text = (root / f.path).read_text(errors="ignore")
+            text = (root / f.path).read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
         if len(text) > per_file_chars:

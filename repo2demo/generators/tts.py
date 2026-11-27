@@ -52,7 +52,7 @@ def _ffmpeg_has_flite() -> bool:
     if not shutil.which("ffmpeg"):
         return False
     try:
-        r = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True, timeout=10)
+        r = subprocess.run(["ffmpeg", "-hide_banner", "-filters"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
         return " flite " in r.stdout
     except (OSError, subprocess.SubprocessError):
         return False
@@ -100,7 +100,7 @@ def piper_model(download: bool = True) -> Path | None:
             with open(tmp, "wb") as fh:
                 for chunk in r.iter_content(1 << 16):
                     fh.write(chunk)
-            tmp.rename(dest.parent / (dest.stem + suffix))
+            tmp.replace(dest.parent / (dest.stem + suffix))
         log.info("downloaded Piper voice %s", name)
         return dest
     except Exception as e:  # noqa: BLE001
@@ -152,7 +152,7 @@ def _piper_synth(text: str, out: Path) -> None:
             else:  # piper-tts 1.2
                 voice.synthesize(text, wf)
         return
-    subprocess.run(["piper", "--model", str(model), "--output_file", str(out)], input=text, text=True,
+    subprocess.run(["piper", "--model", str(model), "--output_file", str(out)], input=text, text=True, encoding="utf-8", errors="replace",
                    check=True, capture_output=True, timeout=300)
 
 
@@ -163,8 +163,17 @@ $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
 {voice}
 $s.Rate = 0
 $s.SetOutputToWaveFile('{out}')
-$s.Speak([IO.File]::ReadAllText('{txt}'))
+$s.Speak([IO.File]::ReadAllText('{txt}', [Text.Encoding]::UTF8))
 $s.Dispose()"""
+
+
+def _lavfi_path(p: Path) -> str:
+    """Escape a path for an ffmpeg filter argument (Windows drive colons and backslashes)."""
+    return p.as_posix().replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+
+
+def _ps_quote(s: str) -> str:
+    return s.replace("'", "''")
 
 
 def _normalize(src: Path, dst: Path) -> None:
@@ -183,15 +192,15 @@ def synthesize(text: str, out_wav: Path, engine: str = "auto", voice: str = "",
     with tempfile.TemporaryDirectory() as td:
         raw = Path(td) / "raw.wav"
         txt = Path(td) / "text.txt"
-        txt.write_text(text)
+        txt.write_text(text, encoding="utf-8")
         try:
             if engine == "piper":
                 _piper_synth(text, raw)
             elif engine == "sapi":
-                vline = f"$s.SelectVoice('{voice}')" if voice else \
+                vline = f"$s.SelectVoice('{_ps_quote(voice)}')" if voice else \
                     "try { $s.SelectVoiceByHints('Female') } catch {}"
                 subprocess.run(["powershell", "-NoProfile", "-Command",
-                                SAPI_SCRIPT.format(voice=vline, out=str(raw), txt=str(txt))],
+                                SAPI_SCRIPT.format(voice=vline, out=_ps_quote(str(raw)), txt=_ps_quote(str(txt)))],
                                check=True, capture_output=True, timeout=300)
             elif engine == "espeak":
                 exe = shutil.which("espeak-ng") or shutil.which("espeak")
@@ -199,7 +208,7 @@ def synthesize(text: str, out_wav: Path, engine: str = "auto", voice: str = "",
                                check=True, capture_output=True, timeout=300)
             elif engine == "flite":
                 subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
-                                f"flite=textfile={txt}:voice={voice or 'slt'}", str(raw)],
+                                f"flite=textfile={_lavfi_path(txt)}:voice={voice or 'slt'}", str(raw)],
                                check=True, capture_output=True, timeout=300)
             elif engine == "say":
                 aiff = Path(td) / "raw.aiff"

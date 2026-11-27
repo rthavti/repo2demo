@@ -755,7 +755,7 @@ def write_srt(timed: list[TimedScene], path: Path) -> None:
             a = t.start + t.audio_offset + j * per
             out.append(f"{i}\n{ts(a)} --> {ts(min(t.start + t.duration, a + per))}\n{textwrap.fill(c, 60)}\n")
             i += 1
-    path.write_text("\n".join(out))
+    path.write_text("\n".join(out), encoding="utf-8")
 
 
 def build_video(project: Project, n: Narrative, out_dir: Path, duration: float = 60, width: int = 1280,
@@ -821,7 +821,7 @@ def build_video(project: Project, n: Narrative, out_dir: Path, duration: float =
         raise RuntimeError(f"ffmpeg failed: {err[-800:]}")
     (out_dir / "timeline.json").write_text(json.dumps(
         [{"scene": t.scene.id, "start": round(t.start, 2), "duration": round(t.duration, 2),
-          "narration": t.scene.narration} for t in timed], indent=2))
+          "narration": t.scene.narration} for t in timed], indent=2), encoding="utf-8")
     shutil.rmtree(work, ignore_errors=True)
     say(f"Video ready: {total:.1f}s")
     return {"mp4": "video/demo.mp4", "srt": "video/demo.srt", "poster": "video/poster.png",

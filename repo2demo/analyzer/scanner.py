@@ -78,7 +78,7 @@ def _load_gitignore(root: Path) -> list[str]:
     if not gi.is_file():
         return []
     patterns = []
-    for raw in gi.read_text(errors="ignore").splitlines():
+    for raw in gi.read_text(encoding="utf-8", errors="ignore").splitlines():
         line = raw.strip()
         if not line or line.startswith("#") or line.startswith("!"):
             continue

@@ -461,7 +461,7 @@ def build_reveal(project: Project, n: Narrative, outline: list[Slide], path: Pat
         maxlang=max([v for _, v in langs] or [1]), lang_color=theme.lang_color, arch_img=arch_img,
         code_html=_code_html, pyg_css=_HF(style="monokai").get_style_defs(".pyg") + ".pyg{background:transparent!important}")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(html_out)
+    path.write_text(html_out, encoding="utf-8")
 
 
 def build_marp(n: Narrative, outline: list[Slide], path: Path) -> None:
@@ -494,7 +494,7 @@ def build_marp(n: Narrative, outline: list[Slide], path: Path) -> None:
                 out += [f"**{t}**", ""] + (["```bash", c, "```", ""] if c else [])
         if s.notes:
             out += [f"<!-- {s.notes} -->", ""]
-    path.write_text("\n".join(out))
+    path.write_text("\n".join(out), encoding="utf-8")
 
 
 def build_slides(project: Project, n: Narrative, out_dir: Path, images_dir: Path | None = None,

@@ -298,7 +298,7 @@ def build_site(pages: dict[str, str], n: Narrative, out: Path) -> None:
     css = SITE_CSS % {"bg": theme.BG, "bg2": theme.BG_2, "text": theme.TEXT, "accent": theme.ACCENT,
                       "accent2": theme.ACCENT_2, "muted": theme.MUTED, "surface": theme.SURFACE}
     css += HtmlFormatter(style="monokai").get_style_defs(".codehilite")
-    (out / "style.css").write_text(css)
+    (out / "style.css").write_text(css, encoding="utf-8")
     titles = dict(PAGES)
     for slug, text in pages.items():
         text = re.sub(r"```mermaid\n(.*?)```",
@@ -310,7 +310,7 @@ def build_site(pages: dict[str, str], n: Narrative, out: Path) -> None:
         )
         (out / f"{slug}.html").write_text(tpl.render(
             title=titles.get(slug, slug), name=n.name, tagline=n.tagline, pages=PAGES, current=slug, body=body,
-            has_mermaid='class="mermaid"' in body))
+            has_mermaid='class="mermaid"' in body), encoding="utf-8")
 
 
 def build_docs(project: Project, n: Narrative, out_dir: Path, images_dir: Path | None = None,
@@ -324,18 +324,18 @@ def build_docs(project: Project, n: Narrative, out_dir: Path, images_dir: Path |
             sub.mkdir(parents=True, exist_ok=True)
             for name in images.values():
                 shutil.copy2(images_dir / name, sub / name)
-    (out_dir / "architecture.mmd").write_text(components_mermaid(n) + "\n")
+    (out_dir / "architecture.mmd").write_text(components_mermaid(n) + "\n", encoding="utf-8")
     pages = build_markdown(project, n, images)
     for slug, text in pages.items():
-        (md_dir / f"{slug}.md").write_text(text + "\n")
+        (md_dir / f"{slug}.md").write_text(text + "\n", encoding="utf-8")
     combined = "\n\n---\n\n".join(re.sub(r"\]\(([\w-]+)\.md\)", r"](#\1)", pages[s]) for s, _ in PAGES)
     combined = combined.replace("](images/", "](markdown/images/")
-    (out_dir / "DOCUMENTATION.md").write_text(combined + "\n")
+    (out_dir / "DOCUMENTATION.md").write_text(combined + "\n", encoding="utf-8")
     (out_dir / "mkdocs.yml").write_text(
         f"site_name: {n.name}\ndocs_dir: markdown\ntheme:\n  name: material\n  palette:\n    scheme: slate\n"
         "markdown_extensions:\n  - tables\n  - admonition\n  - pymdownx.superfences:\n      custom_fences:\n"
         "        - name: mermaid\n          class: mermaid\n          format: !!python/name:pymdownx.superfences.fence_code_format\n"
-        "nav:\n" + "".join(f"  - {t}: {s}.md\n" for s, t in PAGES))
+        "nav:\n" + "".join(f"  - {t}: {s}.md\n" for s, t in PAGES), encoding="utf-8")
     build_site(pages, n, out_dir / "site")
     outputs = {"site": "docs/site/index.html", "markdown": "docs/DOCUMENTATION.md"}
     if shutil.which("pandoc"):

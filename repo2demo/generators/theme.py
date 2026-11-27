@@ -1,6 +1,7 @@
 """Shared visual identity for slides, docs site and video."""
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from functools import lru_cache
@@ -37,12 +38,17 @@ def lang_color(lang: str, i: int = 0) -> str:
 
 
 _FONT_CANDIDATES = {
-    "sans": ["Inter-Regular.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf", "Arial.ttf", "NotoSans-Regular.ttf"],
-    "bold": ["Inter-Bold.ttf", "DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf", "Arial Bold.ttf", "NotoSans-Bold.ttf"],
-    "mono": ["JetBrainsMono-Regular.ttf", "DejaVuSansMono.ttf", "LiberationMono-Regular.ttf", "Menlo.ttc", "Consolas.ttf"],
+    "sans": ["Inter-Regular.ttf", "DejaVuSans.ttf", "LiberationSans-Regular.ttf", "segoeui.ttf", "arial.ttf",
+             "Arial.ttf", "Helvetica.ttc", "NotoSans-Regular.ttf"],
+    "bold": ["Inter-Bold.ttf", "DejaVuSans-Bold.ttf", "LiberationSans-Bold.ttf", "segoeuib.ttf", "arialbd.ttf",
+             "Arial Bold.ttf", "Helvetica.ttc", "NotoSans-Bold.ttf"],
+    "mono": ["JetBrainsMono-Regular.ttf", "DejaVuSansMono.ttf", "LiberationMono-Regular.ttf", "consola.ttf",
+             "Consolas.ttf", "Menlo.ttc", "cour.ttf"],
 }
-_FONT_DIRS = ["/usr/share/fonts", "/usr/local/share/fonts", str(Path.home() / ".fonts"),
-              "/Library/Fonts", "/System/Library/Fonts", "C:/Windows/Fonts"]
+_FONT_DIRS = [os.path.join(os.environ.get("WINDIR", "C:/Windows"), "Fonts"),
+              str(Path.home() / "AppData/Local/Microsoft/Windows/Fonts"),
+              "/usr/share/fonts", "/usr/local/share/fonts", str(Path.home() / ".fonts"),
+              "/Library/Fonts", "/System/Library/Fonts", str(Path.home() / "Library/Fonts")]
 _FC_NAMES = {"sans": "DejaVu Sans", "bold": "DejaVu Sans:bold", "mono": "DejaVu Sans Mono"}
 
 
@@ -51,15 +57,22 @@ def font_path(kind: str) -> str | None:
     names = _FONT_CANDIDATES[kind]
     for d in _FONT_DIRS:
         base = Path(d)
-        if not base.exists():
+        if not base.is_dir():
             continue
         for n in names:
-            hits = list(base.rglob(n))
+            direct = base / n  # fast path (Windows keeps fonts flat)
+            if direct.is_file():
+                return str(direct)
+        for n in names:
+            try:
+                hits = next(base.rglob(n), None)
+            except OSError:
+                hits = None
             if hits:
-                return str(hits[0])
+                return str(hits)
     if shutil.which("fc-match"):
         try:
-            r = subprocess.run(["fc-match", "-f", "%{file}", _FC_NAMES[kind]], capture_output=True, text=True, timeout=5)
+            r = subprocess.run(["fc-match", "-f", "%{file}", _FC_NAMES[kind]], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
             if r.returncode == 0 and r.stdout and Path(r.stdout).exists():
                 return r.stdout
         except (OSError, subprocess.SubprocessError):

@@ -35,7 +35,7 @@ README_NAMES = ("README.md", "README.rst", "README.txt", "README", "readme.md", 
 
 def _git(root: Path, *args: str) -> str:
     try:
-        r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=20)
+        r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
         return r.stdout.strip() if r.returncode == 0 else ""
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -66,7 +66,7 @@ def _read_readme(root: Path) -> str:
     for n in README_NAMES:
         p = root / n
         if p.is_file():
-            return p.read_text(errors="ignore")[:60_000]
+            return p.read_text(encoding="utf-8", errors="ignore")[:60_000]
     return ""
 
 
@@ -76,7 +76,7 @@ def _license(root: Path, declared: str) -> str:
     for n in ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING"):
         p = root / n
         if p.is_file():
-            head = p.read_text(errors="ignore")[:600].lower()
+            head = p.read_text(encoding="utf-8", errors="ignore")[:600].lower()
             for key, name in (("mit license", "MIT"), ("apache license", "Apache-2.0"),
                               ("gnu general public license", "GPL"), ("bsd", "BSD"),
                               ("mozilla public", "MPL-2.0"), ("unlicense", "Unlicense"),
@@ -195,7 +195,7 @@ def analyze(root: str | Path, source: str | None = None, max_files: int = 5000) 
     gen = iter_files(root, max_files=max_files)
     for path, rel, lang in gen:
         try:
-            text = path.read_text(errors="ignore")
+            text = path.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
         lines, code = count_lines(text, lang)

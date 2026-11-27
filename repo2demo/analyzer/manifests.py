@@ -43,7 +43,7 @@ def _norm(name: str) -> str:
 
 def _read(p: Path) -> str:
     try:
-        return p.read_text(errors="ignore")
+        return p.read_text(encoding="utf-8", errors="ignore")
     except OSError:
         return ""
 

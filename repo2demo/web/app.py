@@ -32,7 +32,7 @@ class JobStore:
         self.pool = ThreadPoolExecutor(max_workers=workers)
         for meta in sorted(root.glob("*/job.json")):
             try:
-                job = json.loads(meta.read_text())
+                job = json.loads(meta.read_text(encoding="utf-8"))
                 if job.get("status") in {"queued", "running"}:
                     job["status"] = "interrupted"
                 self.jobs[job["id"]] = job
@@ -42,7 +42,7 @@ class JobStore:
     def _save(self, job: dict) -> None:
         d = self.root / job["id"]
         d.mkdir(parents=True, exist_ok=True)
-        (d / "job.json").write_text(json.dumps(job, indent=2, default=str))
+        (d / "job.json").write_text(json.dumps(job, indent=2, default=str), encoding="utf-8")
 
     def submit(self, source: str, opts: Options) -> dict:
         jid = time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:6]

@@ -47,7 +47,7 @@ class LLM:
         key = hashlib.sha256(json.dumps([self.label, system, prompt, max_tokens]).encode()).hexdigest()
         cache_file = self.cache_dir / f"{key}.txt" if self.cache_dir else None
         if cache_file and cache_file.exists():
-            return cache_file.read_text()
+            return cache_file.read_text(encoding="utf-8")
         if self.provider == "anthropic":
             text = self._anthropic(system, prompt, max_tokens)
         elif self.provider == "ollama":
@@ -56,7 +56,7 @@ class LLM:
             raise LLMError(f"unknown provider {self.provider}")
         if cache_file:
             cache_file.parent.mkdir(parents=True, exist_ok=True)
-            cache_file.write_text(text)
+            cache_file.write_text(text, encoding="utf-8")
         return text
 
     def complete_json(self, system: str, prompt: str, max_tokens: int | None = None) -> dict:

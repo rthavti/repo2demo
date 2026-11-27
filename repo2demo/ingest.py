@@ -67,7 +67,7 @@ def resolve_source(src: str, cache_dir: Path, ref: str | None = None, depth: int
             cmd += ["--branch", ref]
         cmd += [_with_token(url), str(dest)]
         env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-        r = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=600)
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, timeout=600)
         if r.returncode != 0:
             shutil.rmtree(dest, ignore_errors=True)
             err = r.stderr.strip().replace(os.environ.get("GITHUB_TOKEN", "\0"), "***")
